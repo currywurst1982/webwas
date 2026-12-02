@@ -1228,14 +1228,37 @@ else
   info "점검 대상 WildFly 로그: $(printf '%s\n' "$SLOGS" | wc -l)개"
   printf '%s\n' "$SLOGS" | head -n 10 | show
   log_cap_note <<< "$SLOGS"
-  GAD="$(while IFS= read -r f; do logcat "$f"; done <<< "$SLOGS" | grep -hE 'InvokerTransformer|TemplatesImpl|ysoserial|ChainedTransformer|JdbcRowSetImpl|\$\{jndi:(ldap|rmi|dns)' 2>/dev/null | grep -vE 'serialFilter|VM Arguments|-Djdk\.serial' | head -n 5)"
+  # 로그를 한 번만 읽어(크기 상한 적용) 흔적 후보 줄만 뽑아 두고, 그 줄을 범주별로 분류 (여러 번 재읽기 방지)
+  HITS="$WORK/slog_hits.txt"
+  while IFS= read -r f; do logcat "$f"; done <<< "$SLOGS" \
+    | grep -hiE 'InvokerTransformer|TemplatesImpl|ysoserial|ChainedTransformer|JdbcRowSetImpl|\$\{jndi:|\$\{(lower|upper|env|sys|script|url|base64|date):|\$\{::-|%24%7bjndi|InvalidClassException|SQLSyntaxError|SQLIntegrityConstraint|syntax error at or near|ORA-0(0933|1756|0923)|unterminated quoted string|You have an error in your SQL syntax|unclosed quotation mark|quoted string not properly terminated|WFLYSRV0010|WFLYSRV0016' 2>/dev/null \
+    | grep -vE 'serialFilter|VM Arguments|-Djdk\.serial' > "$HITS"
+
+  # (1) 역직렬화 가젯 + 표현식 주입(JNDI/Log4Shell·Text4Shell 등) → 위험
+  GAD="$(grep -hiE 'InvokerTransformer|TemplatesImpl|ysoserial|ChainedTransformer|JdbcRowSetImpl|\$\{jndi:|\$\{(lower|upper|env|sys|script|url|base64|date):|\$\{::-|%24%7bjndi' "$HITS" 2>/dev/null | head -n 5)"
   if [ -n "$GAD" ]; then
-    risk "server.log 에 역직렬화 공격 도구·JNDI 주입 흔적 → 침해 시도/성공 여부 상세 분석 필요"
+    risk "server.log 에 역직렬화 공격 도구·표현식 주입(JNDI/Log4Shell·Text4Shell 등) 흔적 → 침해 시도/성공 여부 상세 분석 필요"
     printf '%s\n' "$GAD" | cut -c1-200 | show
   else
-    ok "server.log 에 역직렬화 공격·JNDI 주입 흔적 없음"
+    ok "server.log 에 역직렬화 공격·표현식 주입(JNDI 등) 흔적 없음"
   fi
-  DEP="$(while IFS= read -r f; do logcat "$f"; done <<< "$SLOGS" | grep -hE 'WFLYSRV0010: (Deployed|배포)|WFLYSRV0016: Replaced deployment' 2>/dev/null | tail -n 10)"
+
+  # (2) InvalidClassException → 역직렬화 거부(공격을 필터가 막은 흔적일 수 있음). 정상 사유도 있어 주의
+  ICE="$(grep -hE 'InvalidClassException' "$HITS" 2>/dev/null | head -n 5)"
+  if [ -n "$ICE" ]; then
+    warn "server.log 에 InvalidClassException — 역직렬화가 거부됨(공격을 필터가 차단한 흔적일 수 있음). 단 serialVersionUID 불일치 등 정상 사유로도 발생하니 내용·빈도 확인"
+    printf '%s\n' "$ICE" | cut -c1-200 | show
+  fi
+
+  # (3) SQL 구문 에러 → SQL 인젝션 탐침 흔적일 수 있음. 정상 쿼리 버그로도 나와 주의(오탐 가능)
+  SQLI="$(grep -hiE 'SQLSyntaxError|SQLIntegrityConstraint|syntax error at or near|ORA-0(0933|1756|0923)|unterminated quoted string|You have an error in your SQL syntax|unclosed quotation mark|quoted string not properly terminated' "$HITS" 2>/dev/null | head -n 5)"
+  if [ -n "$SQLI" ]; then
+    warn "server.log 에 SQL 구문 에러 — SQL 인젝션 탐침 가능성(단, 애플리케이션의 정상 쿼리 버그로도 발생). 특정 IP·파라미터에 몰리거나 급증하면 인젝션 의심 → 해당 쿼리·파라미터 확인"
+    printf '%s\n' "$SQLI" | cut -c1-200 | show
+  fi
+
+  # (정보) 최근 배포 기록 (배포 이력과 대조용)
+  DEP="$(grep -hE 'WFLYSRV0010: (Deployed|배포)|WFLYSRV0016: Replaced deployment' "$HITS" 2>/dev/null | tail -n 10)"
   [ -n "$DEP" ] && { info "최근 배포 기록 (server.log, 최근 10건) → 배포 이력과 대조"; printf '%s\n' "$DEP" | cut -c1-200 | show; }
 fi
 

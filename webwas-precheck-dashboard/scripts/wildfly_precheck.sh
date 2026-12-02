@@ -1228,14 +1228,21 @@ else
   info "점검 대상 WildFly 로그: $(printf '%s\n' "$SLOGS" | wc -l)개"
   printf '%s\n' "$SLOGS" | head -n 10 | show
   log_cap_note <<< "$SLOGS"
+  # 침해 흔적 패턴 (역직렬화 가젯 / 표현식 주입 / SQL 인젝션 에러). SQL 에러는 PostgreSQL·Oracle 를 촘촘히.
+  GAD_PAT='InvokerTransformer|TemplatesImpl|ysoserial|ChainedTransformer|JdbcRowSetImpl'
+  EXPR_PAT='\$\{jndi:|\$\{(lower|upper|env|sys|script|url|base64|date):|\$\{::-|%24%7bjndi'
+  # SQL 인젝션 탐침 흔적. PostgreSQL·Oracle 를 촘촘히 + 일반(MySQL·JDBC) 소수.
+  #  PostgreSQL: PSQLException, 구문/따옴표/연산자/형변환 오류
+  #  Oracle: ORA 코드(구문·따옴표·UNION 컬럼수·형변환 등) + 대표 메시지
+  SQLI_PAT='SQLSyntaxError|org\.postgresql\.util\.PSQLException|syntax error at or near|unterminated quoted string|unterminated quoted identifier|operator does not exist|invalid input syntax for|You have an error in your SQL syntax|unclosed quotation mark|quoted string not properly terminated|SQL command not properly ended|FROM keyword not found|missing right parenthesis|invalid relational operator|invalid identifier|invalid number|missing expression|missing comma|ORA-0(0900|0904|0907|0911|0917|0920|0923|0933|0936|1722|1740|1756|1789)|ORA-06550'
   # 로그를 한 번만 읽어(크기 상한 적용) 흔적 후보 줄만 뽑아 두고, 그 줄을 범주별로 분류 (여러 번 재읽기 방지)
   HITS="$WORK/slog_hits.txt"
   while IFS= read -r f; do logcat "$f"; done <<< "$SLOGS" \
-    | grep -hiE 'InvokerTransformer|TemplatesImpl|ysoserial|ChainedTransformer|JdbcRowSetImpl|\$\{jndi:|\$\{(lower|upper|env|sys|script|url|base64|date):|\$\{::-|%24%7bjndi|InvalidClassException|SQLSyntaxError|SQLIntegrityConstraint|syntax error at or near|ORA-0(0933|1756|0923)|unterminated quoted string|You have an error in your SQL syntax|unclosed quotation mark|quoted string not properly terminated|WFLYSRV0010|WFLYSRV0016' 2>/dev/null \
+    | grep -hiE "$GAD_PAT|$EXPR_PAT|InvalidClassException|$SQLI_PAT|WFLYSRV0010|WFLYSRV0016" 2>/dev/null \
     | grep -vE 'serialFilter|VM Arguments|-Djdk\.serial' > "$HITS"
 
   # (1) 역직렬화 가젯 + 표현식 주입(JNDI/Log4Shell·Text4Shell 등) → 위험
-  GAD="$(grep -hiE 'InvokerTransformer|TemplatesImpl|ysoserial|ChainedTransformer|JdbcRowSetImpl|\$\{jndi:|\$\{(lower|upper|env|sys|script|url|base64|date):|\$\{::-|%24%7bjndi' "$HITS" 2>/dev/null | head -n 5)"
+  GAD="$(grep -hiE "$GAD_PAT|$EXPR_PAT" "$HITS" 2>/dev/null | head -n 5)"
   if [ -n "$GAD" ]; then
     risk "server.log 에 역직렬화 공격 도구·표현식 주입(JNDI/Log4Shell·Text4Shell 등) 흔적 → 침해 시도/성공 여부 상세 분석 필요"
     printf '%s\n' "$GAD" | cut -c1-200 | show
@@ -1250,10 +1257,10 @@ else
     printf '%s\n' "$ICE" | cut -c1-200 | show
   fi
 
-  # (3) SQL 구문 에러 → SQL 인젝션 탐침 흔적일 수 있음. 정상 쿼리 버그로도 나와 주의(오탐 가능)
-  SQLI="$(grep -hiE 'SQLSyntaxError|SQLIntegrityConstraint|syntax error at or near|ORA-0(0933|1756|0923)|unterminated quoted string|You have an error in your SQL syntax|unclosed quotation mark|quoted string not properly terminated' "$HITS" 2>/dev/null | head -n 5)"
+  # (3) SQL 구문 에러(PostgreSQL·Oracle 등) → SQL 인젝션 탐침 흔적일 수 있음. 정상 쿼리 버그로도 나와 주의(오탐 가능)
+  SQLI="$(grep -hiE "$SQLI_PAT" "$HITS" 2>/dev/null | head -n 5)"
   if [ -n "$SQLI" ]; then
-    warn "server.log 에 SQL 구문 에러 — SQL 인젝션 탐침 가능성(단, 애플리케이션의 정상 쿼리 버그로도 발생). 특정 IP·파라미터에 몰리거나 급증하면 인젝션 의심 → 해당 쿼리·파라미터 확인"
+    warn "server.log 에 SQL 구문 에러(PostgreSQL·Oracle 등) — SQL 인젝션 탐침 가능성(단, 애플리케이션의 정상 쿼리 버그로도 발생). 특정 IP·파라미터에 몰리거나 급증하면 인젝션 의심 → 해당 쿼리·파라미터 확인"
     printf '%s\n' "$SQLI" | cut -c1-200 | show
   fi
 

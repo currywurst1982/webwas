@@ -1651,14 +1651,40 @@ else
   info "점검 대상 Tomcat 로그: $(printf '%s\n' "$CLOGS" | wc -l)개"
   printf '%s\n' "$CLOGS" | head -n 10 | show
   log_cap_note <<< "$CLOGS"
-  GAD="$(while IFS= read -r f; do logcat "$f"; done <<< "$CLOGS" | grep -hE 'InvokerTransformer|TemplatesImpl|ysoserial|ChainedTransformer|JdbcRowSetImpl|\$\{jndi:(ldap|rmi|dns)|class\.module\.classLoader' 2>/dev/null | grep -vE 'serialFilter|Command line argument|-Djdk\.serial' | head -n 5)"
+  # 침해 흔적 패턴 (역직렬화 가젯 + Spring4Shell 클래스로더 / 표현식 주입 / SQL 인젝션 에러). SQL 은 PostgreSQL·Oracle 를 촘촘히.
+  GAD_PAT='InvokerTransformer|TemplatesImpl|ysoserial|ChainedTransformer|JdbcRowSetImpl|class\.module\.classLoader'
+  EXPR_PAT='\$\{jndi:|\$\{(lower|upper|env|sys|script|url|base64|date):|\$\{::-|%24%7bjndi'
+  SQLI_PAT='SQLSyntaxError|org\.postgresql\.util\.PSQLException|syntax error at or near|unterminated quoted string|unterminated quoted identifier|operator does not exist|invalid input syntax for|You have an error in your SQL syntax|unclosed quotation mark|quoted string not properly terminated|SQL command not properly ended|FROM keyword not found|missing right parenthesis|invalid relational operator|invalid identifier|invalid number|missing expression|missing comma|ORA-0(0900|0904|0907|0911|0917|0920|0923|0933|0936|1722|1740|1756|1789)|ORA-06550'
+  # 로그를 한 번만 읽어(크기 상한 적용) 흔적 후보 줄만 뽑아 분류
+  HITS="$WORK/clog_hits.txt"
+  while IFS= read -r f; do logcat "$f"; done <<< "$CLOGS" \
+    | grep -hiE "$GAD_PAT|$EXPR_PAT|InvalidClassException|$SQLI_PAT|Deploying web application|HTMLManager|Manager: (deploy|install)" 2>/dev/null \
+    | grep -vE 'serialFilter|Command line argument|-Djdk\.serial' > "$HITS"
+
+  # (1) 역직렬화 가젯 + 표현식 주입(JNDI/Log4Shell·Text4Shell) + Spring4Shell 클래스로더 → 위험
+  GAD="$(grep -hiE "$GAD_PAT|$EXPR_PAT" "$HITS" 2>/dev/null | head -n 5)"
   if [ -n "$GAD" ]; then
-    risk "Tomcat 로그에 역직렬화 공격 도구·JNDI·클래스로더 주입 흔적 → 침해 시도/성공 여부 상세 분석 필요"
+    risk "Tomcat 로그에 역직렬화 공격 도구·표현식 주입(JNDI/Log4Shell·Text4Shell)·클래스로더 주입 흔적 → 침해 시도/성공 여부 상세 분석 필요"
     printf '%s\n' "$GAD" | cut -c1-200 | show
   else
-    ok "Tomcat 로그에 역직렬화 공격·JNDI 주입 흔적 없음"
+    ok "Tomcat 로그에 역직렬화 공격·표현식 주입(JNDI 등) 흔적 없음"
   fi
-  DEP="$(while IFS= read -r f; do logcat "$f"; done <<< "$CLOGS" | grep -hE 'Deploying web application (archive|directory)|HTMLManager: (install|upload)|Manager: (deploy|install)' 2>/dev/null | tail -n 10)"
+
+  # (2) InvalidClassException → 역직렬화 거부(공격을 필터가 막은 흔적일 수 있음). 정상 사유도 있어 주의
+  ICE="$(grep -hE 'InvalidClassException' "$HITS" 2>/dev/null | head -n 5)"
+  if [ -n "$ICE" ]; then
+    warn "Tomcat 로그에 InvalidClassException — 역직렬화가 거부됨(공격을 필터가 차단한 흔적일 수 있음). 단 serialVersionUID 불일치 등 정상 사유로도 발생하니 내용·빈도 확인"
+    printf '%s\n' "$ICE" | cut -c1-200 | show
+  fi
+
+  # (3) SQL 구문 에러(PostgreSQL·Oracle 등) → SQL 인젝션 탐침 흔적일 수 있음(정상 쿼리 버그 오탐 가능) → 주의
+  SQLI="$(grep -hiE "$SQLI_PAT" "$HITS" 2>/dev/null | head -n 5)"
+  if [ -n "$SQLI" ]; then
+    warn "Tomcat 로그에 SQL 구문 에러(PostgreSQL·Oracle 등) — SQL 인젝션 탐침 가능성(단, 애플리케이션의 정상 쿼리 버그로도 발생). 특정 IP·파라미터에 몰리거나 급증하면 인젝션 의심 → 해당 쿼리·파라미터 확인"
+    printf '%s\n' "$SQLI" | cut -c1-200 | show
+  fi
+
+  DEP="$(grep -hE 'Deploying web application (archive|directory)|HTMLManager: (install|upload)|Manager: (deploy|install)' "$HITS" 2>/dev/null | tail -n 10)"
   [ -n "$DEP" ] && { info "최근 배포 기록 (Tomcat 로그, 최근 10건) → 배포 이력과 대조"; printf '%s\n' "$DEP" | cut -c1-200 | show; }
 fi
 

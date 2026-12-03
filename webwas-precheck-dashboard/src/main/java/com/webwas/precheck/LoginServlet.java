@@ -42,6 +42,7 @@ public class LoginServlet extends HttpServlet {
         if (u == null) {
             throttle.failure(username, ip);
             LOG.warning("[webwas-precheck] 로그인 실패: user=" + username.replaceAll("[^A-Za-z0-9._-]", "?") + " ip=" + ip);
+            Web.audit(getServletContext()).record(System.currentTimeMillis(), username, ip, "로그인 실패");
             render(req, resp, "아이디 또는 비밀번호가 올바르지 않습니다.", username);
             return;
         }
@@ -53,6 +54,7 @@ public class LoginServlet extends HttpServlet {
         s.setAttribute(Web.S_MUST_CHANGE, u.mustChange());
         s.setAttribute(Web.S_CSRF, Web.newToken());
         LOG.info("[webwas-precheck] 로그인: user=" + u.name() + " ip=" + ip);
+        Web.audit(getServletContext()).record(System.currentTimeMillis(), u.name(), ip, "로그인 성공");
         resp.sendRedirect(req.getContextPath() + (u.mustChange() ? "/password" : "/"));
     }
 

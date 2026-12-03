@@ -951,6 +951,27 @@
       : [h('tr', null, h('td', { colspan: '4', class: 'muted' }, '규칙이 없습니다. IP 대역과 그룹 이름을 넣어 추가하세요.'))]));
   }
 
+  let auditData = [];
+  async function loadAudit() {
+    const tbody = $('#audit-table tbody');
+    if (!tbody) return;
+    try { const d = await api('audit?n=2000'); auditData = d.entries || []; }
+    catch (e) { tbody.replaceChildren(h('tr', null, h('td', { colspan: '4', class: 'muted' }, '감사 로그를 불러오지 못했습니다: ' + e.message))); return; }
+    renderAudit();
+  }
+  function renderAudit() {
+    const tbody = $('#audit-table tbody');
+    if (!tbody) return;
+    const q = ($('#audit-q') ? $('#audit-q').value : '').trim().toLowerCase();
+    const rows = auditData.filter(e => !q || [e.user, e.ip, e.action].some(x => String(x || '').toLowerCase().includes(q)));
+    tbody.replaceChildren(...(rows.length ? rows.map(e => h('tr', null,
+      h('td', { class: 'nowrap', title: abs(e.at) }, abs(e.at)),
+      h('td', null, e.user || '-'),
+      h('td', { class: 'mono' }, e.ip || '-'),
+      h('td', null, e.action || '-')))
+      : [h('tr', null, h('td', { colspan: '4', class: 'muted' }, q ? `검색 결과가 없습니다 (검색어: "${q}")` : '기록이 없습니다.'))]));
+  }
+
   async function addIpGroup(ev) {
     ev.preventDefault();
     const pattern = $('#ipg-pattern').value.trim();
@@ -1636,7 +1657,7 @@
     $('#tooltip').hidden = true;
     if (!fromHash && location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name);
     if (!fromHash) window.scrollTo({ top: 0 });
-    if (name === 'settings') { loadExceptions(); if (state.me && state.me.admin) loadIpGroups(); }
+    if (name === 'settings') { loadExceptions(); if (state.me && state.me.admin) { loadIpGroups(); loadAudit(); } }
   }
 
   function tickClock() {
@@ -2353,6 +2374,8 @@
     $('#exc-form').addEventListener('submit', submitExc);
     $('#agurl-form').addEventListener('submit', ev => { ev.preventDefault(); saveAgentUrl($('#agurl-input').value); });
     $('#ipg-form').addEventListener('submit', addIpGroup);
+    { const b = $('#btn-audit-refresh'); if (b) b.addEventListener('click', loadAudit); }
+    { const q = $('#audit-q'); if (q) q.addEventListener('input', renderAudit); }
     $('#agurl-clear').addEventListener('click', () => saveAgentUrl(''));
     $('#scancfg-form').addEventListener('submit', ev => { ev.preventDefault(); saveScanCfg(false); });
     $('#scancfg-clear').addEventListener('click', () => saveScanCfg(true));

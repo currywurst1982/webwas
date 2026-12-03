@@ -43,6 +43,7 @@ public class PasswordServlet extends HttpServlet {
             return;
         }
         users.changePassword(user, next);
+        Web.audit(getServletContext()).record(System.currentTimeMillis(), user, req.getRemoteAddr(), "비밀번호 변경");
         if ("admin".equals(user)) {
             Files.deleteIfExists(AppInit.dataDir().resolve(AppInit.INITIAL_PASSWORD_FILE));
         }

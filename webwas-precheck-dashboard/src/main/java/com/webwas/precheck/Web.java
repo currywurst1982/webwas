@@ -48,6 +48,16 @@ final class Web {
         return (LatestVersions) c.getAttribute(AppInit.ATTR_LATEST);
     }
 
+    static AuditLog audit(ServletContext c) {
+        return (AuditLog) c.getAttribute(AppInit.ATTR_AUDIT);
+    }
+
+    /** 관리자 작업 1건을 감사 로그에 남김 (요청에서 사용자·IP 추출). 비밀번호·토큰 값은 넘기지 말 것. */
+    static void audit(HttpServletRequest req, String action) {
+        AuditLog a = audit(req.getServletContext());
+        if (a != null) a.record(System.currentTimeMillis(), user(req), req.getRemoteAddr(), action);
+    }
+
     static CveFeed cve(ServletContext c) {
         return (CveFeed) c.getAttribute(AppInit.ATTR_CVE);
     }

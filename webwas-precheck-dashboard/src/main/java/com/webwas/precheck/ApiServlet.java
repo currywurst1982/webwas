@@ -73,6 +73,11 @@ public class ApiServlet extends HttpServlet {
                     "csrf", Web.csrf(req.getSession()), "reportDir", Web.isAdmin(req) ? store.dir().toString() : "",
                     "httpsOnly", AppInit.httpsOnly(),
                     "secure", req.isSecure() || "https".equalsIgnoreCase(req.getHeader("X-Forwarded-Proto"))));
+        } else if (p.length == 1 && p[0].equals("audit")) {
+            if (!requireAdmin(req, resp)) return;
+            int n = 200;
+            try { n = Math.max(1, Math.min(2000, Integer.parseInt(req.getParameter("n")))); } catch (RuntimeException ignore) { /* 기본 200 */ }
+            Web.json(resp, 200, Map.of("entries", Web.audit(getServletContext()).recent(n)));
         } else if (p.length == 1 && p[0].equals("reports")) {
             LatestVersions latest = Web.latest(getServletContext());
             List<Report> all = allReports(store);
@@ -242,6 +247,38 @@ public class ApiServlet extends HttpServlet {
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException, ServletException {
         String[] p = parts(req);
         if (!requireAdmin(req, resp)) return;
+        try {
+            postDispatch(req, resp, p);
+        } finally {
+            // 성공한(4xx/5xx 아님) 관리자 변경 작업만 감사 로그에 남김 (비밀번호·토큰 값은 제외)
+            if (resp.getStatus() < 400) Web.audit(req, auditAction(req, p));
+        }
+    }
+
+    /** 관리자 작업 설명 문자열 (감사 로그용). 민감한 파라미터는 뺀다. */
+    private static String auditAction(HttpServletRequest req, String[] p) {
+        StringBuilder sb = new StringBuilder(req.getMethod()).append(" ").append(String.join("/", p));
+        StringBuilder params = new StringBuilder();
+        try {
+            var names = req.getParameterNames();
+            while (names.hasMoreElements()) {
+                String k = names.nextElement();
+                String lk = k.toLowerCase();
+                if (lk.equals("_csrf") || lk.contains("pass") || lk.contains("token") || lk.contains("secret")) continue;
+                String v = req.getParameter(k);
+                if (v == null || v.isEmpty()) continue;
+                if (v.length() > 80) v = v.substring(0, 80) + "…";
+                if (params.length() > 0) params.append(" ");
+                params.append(k).append("=").append(v);
+            }
+        } catch (RuntimeException ignore) {
+            // multipart 등 파라미터를 못 읽는 경우는 경로만 기록
+        }
+        if (params.length() > 0) sb.append(" (").append(params).append(")");
+        return sb.toString();
+    }
+
+    private void postDispatch(HttpServletRequest req, HttpServletResponse resp, String[] p) throws IOException, ServletException {
         if (p.length >= 1 && (p[0].equals("agents") || p[0].equals("agents-run") || p[0].equals("agents-update"))) {
             agentAction(req, resp, p);
         } else if (p.length == 1 && p[0].equals("latest-version")) {

@@ -13,6 +13,8 @@ public class LogoutServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         HttpSession s = req.getSession(false);
+        String who = s == null ? null : (String) s.getAttribute(Web.S_USER);
+        if (who != null) Web.audit(getServletContext()).record(System.currentTimeMillis(), who, req.getRemoteAddr(), "로그아웃");
         if (s != null) s.invalidate();
         resp.sendRedirect(req.getContextPath() + "/login");
     }

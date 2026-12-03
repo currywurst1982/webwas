@@ -424,6 +424,23 @@
               서버 1대의 이력은 서버 상세 창, 에이전트 1대의 기록은 에이전트 관리의 [기록 초기화]로도 지울 수 있습니다.</p>
           </article>
 
+          <article class="card admin-only" aria-labelledby="audit-title">
+            <div class="card-head">
+              <h2 id="audit-title">감사 로그 (관리자 작업 기록)</h2>
+              <div class="head-right">
+                <input id="audit-q" type="search" class="ag-search" placeholder="사용자·작업·IP 검색" aria-label="감사 로그 검색">
+                <button class="btn small" id="btn-audit-refresh" type="button">새로고침</button>
+              </div>
+            </div>
+            <p class="card-hint">로그인·로그아웃·설정 변경·토큰 재발급·점검 요청·기록 삭제 등 <b>관리자 변경 작업</b>을 기록합니다(최근 2000건). 비밀번호·토큰 값은 남기지 않습니다. 데이터 폴더의 <code>audit.log</code> 에 저장됩니다.</p>
+            <div class="table-scroll">
+              <table class="servers" id="audit-table">
+                <thead><tr><th>시각</th><th>사용자</th><th>IP</th><th>작업</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </article>
+
           <article class="card" aria-labelledby="acct-title">
             <div class="card-head"><h2 id="acct-title">계정 · 데이터</h2></div>
             <div class="link-list">

@@ -36,12 +36,17 @@
 #    NGINX_LOG_PATHS=    (nginx_precheck.sh   -l 값)
 #    WILDFLY_SERVER_LOG_PATHS= (wildfly_precheck.sh -s 값, server.log 가 표준 위치가 아닐 때)
 #    TOMCAT_SERVER_LOG_PATHS=  (tomcat_precheck.sh  -s 값, catalina.out 등이 logs 폴더 밖에 있을 때)
-#    WILDFLY_EXTRA_HOMES=      (꺼져 있는/대기 WildFly 설치 폴더도 추가 점검. 공백으로 여러 개.
-#                               실행 중 인스턴스에 더해 '디스크 기준'으로 점검함.
-#                               예: WILDFLY_EXTRA_HOMES="/opt/wildfly-standby1 /opt/wildfly-standby2")
+#    WILDFLY_EXTRA_HOMES=      (꺼져 있는/대기 WildFly 인스턴스도 추가 점검. 공백으로 여러 개.
+#                               지정하면 실행 중 WildFly 가 없어도 wildfly 점검이 자동 포함됨.
+#                               각 항목: '설치폴더' | '설치폴더|작업폴더' | '설치폴더|작업폴더|설정파일명'
+#                                 설치폴더=JBOSS_HOME(jboss-modules.jar 있는 곳),
+#                                 작업폴더=jboss.server.base.dir(설치폴더와 다를 때),
+#                                 설정파일명=-c 값(예: standalone-SERP.xml)
+#                               예1: WILDFLY_EXTRA_HOMES="/opt/wildfly-standby1 /opt/wildfly-standby2"
+#                               예2: WILDFLY_EXTRA_HOMES="/opt/wildfly-26|/opt/wildfly-26/domains/SERP|standalone-SERP.xml")
 # =====================================================================
 
-AGENT_VERSION="2.9.0"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고) / 2.9.0: 꺼져 있는/대기 WildFly 인스턴스 추가 점검(WILDFLY_EXTRA_HOMES, -E)
+AGENT_VERSION="2.9.1"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고) / 2.9.0: 꺼져 있는/대기 WildFly 인스턴스 추가 점검(WILDFLY_EXTRA_HOMES, -E) / 2.9.1: EXTRA_HOMES 지정 시 wildfly 자동 포함 + 작업폴더·설정파일명 지정(설치폴더|작업폴더|설정파일명)
 CONF="${WEBWAS_PRECHECK_AGENT_CONF:-/etc/webwas-precheck-agent.conf}"
 BASE_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 ALL_PRODUCTS="apache wildfly tomcat nginx"   # 순서 고정 (스크립트 SHA-256 계산 순서 = 대시보드 Product 순서와 같음)
@@ -222,6 +227,12 @@ do_run() {
   rm -f "$WORK/abort" "$WORK/child"   # 이전 흔적 제거 (중단 표시)
   keepalive_start
   products="$(detect_products)"
+  # WILDFLY_EXTRA_HOMES 가 지정돼 있으면, 실행 중인 WildFly 가 없어도 wildfly 점검을 반드시 포함
+  # (꺼져 있는/대기 인스턴스만 있는 서버에서도 그 인스턴스를 디스크 기준으로 점검하기 위함)
+  if [ -n "${WILDFLY_EXTRA_HOMES:-}" ] && ! printf ' %s ' "$products" | grep -q ' wildfly '; then
+    products="${products:+$products }wildfly"
+    log "WILDFLY_EXTRA_HOMES 지정됨 → 실행 중 WildFly 가 없어도 wildfly 점검을 포함합니다."
+  fi
   if [ -z "$products" ]; then
     msg="점검할 제품을 찾지 못함 (실행 중인 Apache/WildFly/Tomcat/Nginx 없음. 꺼져 있으면 설정 파일에 PRODUCTS=\"apache\" 처럼 지정)"
     log "점검 종료: $msg"

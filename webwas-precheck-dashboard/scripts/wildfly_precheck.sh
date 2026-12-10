@@ -27,9 +27,16 @@
 #    - root 가 아니면 sudo 로 자동 재실행합니다(비밀번호를 물을 수 있음).
 #  선택 옵션: [-H WildFly설치폴더] [-E '추가폴더1 추가폴더2'] [-d 일수] [-l '로그경로'] [-s '서버로그경로'] [-C CVE목록파일]
 #    -H : WildFly 설치 폴더(JBOSS_HOME) 직접 지정 (WildFly 가 꺼져 있어 자동 탐지가 안 될 때)
-#    -E : 꺼져 있는/대기(standby) 인스턴스의 설치 폴더를 추가로 점검 (공백으로 여러 개, 작은따옴표로 감쌀 것)
-#         예: -E '/opt/wildfly-standby1 /opt/wildfly-standby2'
-#         실행 중 인스턴스(자동 탐지)에 '더해서' 각 폴더를 디스크 기준으로 점검합니다.
+#    -E : 꺼져 있는/대기(standby) 인스턴스를 추가로 점검 (공백으로 여러 개, 작은따옴표로 감쌀 것)
+#         각 항목 형식: '설치폴더' 또는 '설치폴더|작업폴더' 또는 '설치폴더|작업폴더|설정파일명'
+#           설치폴더   = JBOSS_HOME (jboss-modules.jar 있는 곳)
+#           작업폴더   = jboss.server.base.dir (설치폴더와 다른 위치에 인스턴스를 둔 경우)
+#           설정파일명 = -c 값 (예: standalone-SERP.xml. 생략 시 standalone.xml)
+#         예1: -E '/opt/wildfly-standby1 /opt/wildfly-standby2'
+#         예2: -E '/opt/wildfly-26|/opt/wildfly-26/domains/SERP|standalone-SERP.xml'
+#         실행 중 인스턴스(자동 탐지)에 '더해서' 각 인스턴스를 디스크 기준으로 점검합니다.
+#    -B : (단독 사용) 인스턴스 작업 폴더(jboss.server.base.dir) 직접 지정. 보통 -E 안에서 자동 전달됨.
+#    -N : (단독 사용) 설정 파일명(-c 값) 직접 지정. 예: standalone-SERP.xml
 #         주의: 꺼진 인스턴스는 실행 계정·바인딩 포트·관리 콘솔 노출처럼 '실행 중'이어야
 #               확인되는 항목은 점검되지 않습니다(그 항목의 '양호'는 실제 안전을 보장하지 않음).
 #    -d : "최근 변경 파일" 점검 기간(일). 기본 30
@@ -48,8 +55,10 @@ LOG_PATHS=""
 SERVER_LOG_PATHS=""
 MAX_LOG_SCAN_MB=0          # 로그 1개당 최대 스캔 크기(MB). 0 = 무제한(전체). -m 로 지정.
 EXTRA_HOMES_ARG=""         # 꺼져 있는/대기(standby) WildFly 설치 폴더도 추가로 점검 (-E '경로1 경로2'). 실행 중 인스턴스에 더해 '디스크 기준'으로 점검함.
+BASE_DIR_ARG=""            # -B : 인스턴스 작업 폴더(jboss.server.base.dir) 직접 지정. 꺼진 인스턴스가 설치 폴더와 다른 base dir 를 쓸 때.
+CONF_NAME_ARG=""           # -N : 설정 파일명(-c 값) 직접 지정. 예: standalone-SERP.xml (기본 standalone.xml 이 아닐 때)
 ORIG_ARGS=("$@")
-while getopts "H:d:l:s:C:m:E:h" opt; do
+while getopts "H:d:l:s:C:m:E:B:N:h" opt; do
   case "$opt" in
     H) JBOSS_HOME_ARG="$OPTARG" ;;
     d) RECENT_DAYS="$OPTARG" ;;
@@ -58,6 +67,8 @@ while getopts "H:d:l:s:C:m:E:h" opt; do
     C) PRECHECK_CVE_DB="$(readlink -f "$OPTARG")"; export PRECHECK_CVE_DB ;;
     m) MAX_LOG_SCAN_MB="$OPTARG" ;;
     E) EXTRA_HOMES_ARG="$OPTARG" ;;
+    B) BASE_DIR_ARG="$OPTARG" ;;
+    N) CONF_NAME_ARG="$OPTARG" ;;
     h) sed -n '2,/^# =\{10,\}$/p' "$0"; exit 0 ;;
     *) echo "알 수 없는 옵션입니다. -h 로 사용법을 확인하세요."; exit 1 ;;
   esac
@@ -128,14 +139,21 @@ if [ -z "$JBOSS_HOME_ARG" ] && [ -z "${PRECHECK_PID:-}" ]; then
   if [ -n "$INSTANCES" ]; then
     while read -r pid; do [ -n "$pid" ] && TARGETS+=("pid:$pid"); done <<< "$INSTANCES"
   fi
-  for h in $EXTRA_HOMES; do
-    [ -n "$h" ] || continue
-    h="${h%/}"
-    if [ ! -f "$h/jboss-modules.jar" ]; then
-      echo "[경고] 추가 점검 폴더가 WildFly 설치 폴더가 아니거나 없습니다(건너뜀): $h  (jboss-modules.jar 가 있는 폴더를 지정하세요)"
+  # 각 항목 형식: "설치폴더" 또는 "설치폴더|작업폴더" 또는 "설치폴더|작업폴더|설정파일명"
+  #   설치폴더   = JBOSS_HOME (jboss-modules.jar 가 있는 곳)
+  #   작업폴더   = jboss.server.base.dir (설치폴더와 다른 위치에 인스턴스를 둔 경우. 비우면 <설치폴더>/standalone)
+  #   설정파일명 = -c 값 (예: standalone-SERP.xml. 비우면 standalone.xml)
+  for spec in $EXTRA_HOMES; do
+    [ -n "$spec" ] || continue
+    eh="${spec%%|*}"; erest=""; [ "$spec" != "$eh" ] && erest="${spec#*|}"
+    ebase="${erest%%|*}"; econf=""; [ "$erest" != "$ebase" ] && econf="${erest#*|}"
+    eh="${eh%/}"
+    if [ ! -f "$eh/jboss-modules.jar" ]; then
+      echo "[경고] 추가 점검 폴더가 WildFly 설치 폴더가 아니거나 없습니다(건너뜀): $eh  (jboss-modules.jar 가 있는 폴더를 지정하세요)"
       continue
     fi
-    TARGETS+=("home:$h")
+    [ -n "$ebase" ] && [ ! -d "$ebase" ] && echo "[경고] 지정한 작업 폴더가 없습니다(그래도 진행, 설정 점검이 비어 보일 수 있음): $ebase"
+    TARGETS+=("home:${eh}|${ebase}|${econf}")
   done
 
   N_TGT=${#TARGETS[@]}
@@ -154,9 +172,11 @@ if [ -z "$JBOSS_HOME_ARG" ] && [ -z "${PRECHECK_PID:-}" ]; then
           echo ""; echo "################ 인스턴스 ${i}/${N_TGT} (실행 중, PID ${pid}) ################"
           PRECHECK_NO_SUDO=1 PRECHECK_PID="$pid" bash "$SELF" "${PASS[@]}" </dev/null ;;
         home:*)
-          home="${t#home:}"
-          echo ""; echo "################ 인스턴스 ${i}/${N_TGT} (중지/대기 설치, ${home}) ################"
-          PRECHECK_NO_SUDO=1 PRECHECK_TAG="$i" bash "$SELF" -H "$home" "${PASS[@]}" </dev/null ;;
+          hspec="${t#home:}"; hh="${hspec%%|*}"; hr="${hspec#*|}"; hb="${hr%%|*}"; hc="${hr#*|}"
+          [ -n "$hb" ] && PASS+=(-B "$hb")
+          [ -n "$hc" ] && PASS+=(-N "$hc")
+          echo ""; echo "################ 인스턴스 ${i}/${N_TGT} (중지/대기 설치, ${hh}${hb:+ / base=$hb}${hc:+ / config=$hc}) ################"
+          PRECHECK_NO_SUDO=1 PRECHECK_TAG="$i" bash "$SELF" -H "$hh" "${PASS[@]}" </dev/null ;;
       esac
     done
     echo ""; echo "[안내] 전체 점검 완료. 리포트 파일 목록:"
@@ -165,7 +185,11 @@ if [ -z "$JBOSS_HOME_ARG" ] && [ -z "${PRECHECK_PID:-}" ]; then
   elif [ "$N_TGT" -eq 1 ]; then
     case "${TARGETS[0]}" in
       pid:*)  PRECHECK_PID="${TARGETS[0]#pid:}" ;;
-      home:*) JBOSS_HOME_ARG="${TARGETS[0]#home:}" ;;
+      home:*)
+        hspec="${TARGETS[0]#home:}"
+        JBOSS_HOME_ARG="${hspec%%|*}"; hr="${hspec#*|}"; hb="${hr%%|*}"; hc="${hr#*|}"
+        [ -n "$hb" ] && BASE_DIR_ARG="$hb"
+        [ -n "$hc" ] && CONF_NAME_ARG="$hc" ;;
     esac
   fi
 fi
@@ -470,7 +494,11 @@ else
   CONF_NAME="$(cliarg -c)"; [ -z "$CONF_NAME" ] && CONF_NAME="$(cliarg --server-config)"
   CONF_NAME="${CONF_NAME:-$(sysprop jboss.server.default.config)}"; CONF_NAME="${CONF_NAME:-standalone.xml}"
 fi
+# -B(작업 폴더)·-N(설정 파일명) 을 직접 지정한 경우(주로 꺼진 인스턴스를 디스크 점검할 때) 그 값으로 덮어씀.
+[ -n "$BASE_DIR_ARG" ] && BASE_DIR="${BASE_DIR_ARG%/}"
+[ -n "$CONF_NAME_ARG" ] && CONF_NAME="$CONF_NAME_ARG"
 CONF_DIR="$(sysprop jboss.server.config.dir)"; [ "$MODE" = "domain" ] && CONF_DIR="$(sysprop jboss.domain.config.dir)"
+[ -n "$BASE_DIR_ARG" ] && CONF_DIR=""   # 작업 폴더를 직접 준 경우, 설정 폴더도 그 아래로 다시 계산
 CONF_DIR="${CONF_DIR:-$BASE_DIR/configuration}"
 case "$CONF_NAME" in /*) CONFIG="$CONF_NAME" ;; *) CONFIG="$CONF_DIR/$CONF_NAME" ;; esac
 LOG_DIR="$(sysprop jboss.server.log.dir)"; LOG_DIR="${LOG_DIR:-$BASE_DIR/log}"

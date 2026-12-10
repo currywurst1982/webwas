@@ -58,7 +58,7 @@
 #    JBOSS6_WEBROOTS=          (실제 서비스되는 웹 폴더를 웹쉘 추가 점검. 공백으로 여러 개.)
 # =====================================================================
 
-AGENT_VERSION="2.10.0"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고) / 2.9.0: 꺼져 있는/대기 WildFly 인스턴스 추가 점검(WILDFLY_EXTRA_HOMES, -E) / 2.9.1: EXTRA_HOMES 지정 시 wildfly 자동 포함 + 작업폴더·설정파일명 지정(설치폴더|작업폴더|설정파일명) / 2.9.2: 설정파일명을 전체경로로 주면 그 폴더를 설정 폴더로 사용(표준 configuration 이 아니라 conf 등일 때) / 2.9.3: 실제 서비스되는 웹 폴더 웹쉘 추가 점검(WILDFLY_WEBROOTS, -W) / 2.10.0: 구형 JBoss AS 6(jboss6) 점검 추가 — 자동 탐지(org.jboss.Main/run.jar) + 꺼진 인스턴스 JBOSS6_HOME 지정
+AGENT_VERSION="2.10.1"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고) / 2.9.0: 꺼져 있는/대기 WildFly 인스턴스 추가 점검(WILDFLY_EXTRA_HOMES, -E) / 2.9.1: EXTRA_HOMES 지정 시 wildfly 자동 포함 + 작업폴더·설정파일명 지정(설치폴더|작업폴더|설정파일명) / 2.9.2: 설정파일명을 전체경로로 주면 그 폴더를 설정 폴더로 사용(표준 configuration 이 아니라 conf 등일 때) / 2.9.3: 실제 서비스되는 웹 폴더 웹쉘 추가 점검(WILDFLY_WEBROOTS, -W) / 2.10.0: 구형 JBoss AS 6(jboss6) 점검 추가 — 자동 탐지(org.jboss.Main/run.jar) + 꺼진 인스턴스 JBOSS6_HOME 지정 / 2.10.1: 점검 스크립트 일부가 없어도 die 하지 않고 건너뜀(부분 업데이트 시 오프라인 방지) + 업데이트 받을 목록을 ALL_PRODUCTS 에서 자동 생성
 CONF="${WEBWAS_PRECHECK_AGENT_CONF:-/etc/webwas-precheck-agent.conf}"
 BASE_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 ALL_PRODUCTS="apache wildfly tomcat nginx jboss6"   # 순서 고정 (스크립트 SHA-256 계산 순서 = 대시보드 Product 순서와 같음). jboss6 은 반드시 맨 끝.
@@ -76,7 +76,14 @@ die() { log "오류: $*"; exit 1; }
 # shellcheck disable=SC1090
 . "$CONF"
 [ -n "${DASHBOARD_URL:-}" ] && [ -n "${AGENT_NAME:-}" ] && [ -n "${AGENT_TOKEN:-}" ] || die "설정 파일에 DASHBOARD_URL / AGENT_NAME / AGENT_TOKEN 이 필요합니다."
-for p in $ALL_PRODUCTS; do [ -r "$BASE_DIR/${p}_precheck.sh" ] || die "점검 스크립트가 없습니다: $BASE_DIR/${p}_precheck.sh (install.sh 를 다시 실행하세요)"; done
+# 점검 스크립트가 일부 없더라도 '죽지 않는다'(die 금지). 없는 제품은 건너뛰고 경고만 남긴다.
+#   이유: 스크립트 자가 업데이트는 '이전 버전' 에이전트가 수행하므로, 새로 추가된 제품 스크립트는
+#   업데이트 직후 한 박자 늦게 도착할 수 있다. 여기서 die 하면 하트비트조차 못 보내 대시보드에 '오프라인'으로
+#   표기되고, 스스로 복구(다음 업데이트 수신)도 불가능해진다. 없으면 SHA 가 대시보드와 달라져
+#   [스크립트 업데이트] 버튼이 계속 떠서, 다음 업데이트에서 자동으로 채워진다.
+_missing=""
+for p in $ALL_PRODUCTS; do [ -r "$BASE_DIR/${p}_precheck.sh" ] || _missing="$_missing ${p}_precheck.sh"; done
+[ -n "$_missing" ] && log "경고: 점검 스크립트 없음(해당 제품 건너뜀, 온라인 유지):$_missing → 대시보드 [스크립트 업데이트]로 받으세요."
 DASHBOARD_URL="${DASHBOARD_URL%/}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-3600}"
 command -v curl >/dev/null 2>&1 || die "curl 이 필요합니다."
@@ -104,7 +111,8 @@ api() {
 # 점검 스크립트 3개를 정해진 순서로 이어 붙인 SHA-256 (대시보드의 것과 같으면 "스크립트 최신")
 script_sha() {
   command -v sha256sum >/dev/null 2>&1 || { echo ""; return; }
-  local p; for p in $ALL_PRODUCTS; do cat "$BASE_DIR/${p}_precheck.sh"; done | sha256sum | awk '{print $1}'
+  # 없는 스크립트는 빈 내용으로 처리(2>/dev/null) → 대시보드(전체 보유)와 SHA 가 달라져 업데이트 버튼이 유지됨.
+  local p; for p in $ALL_PRODUCTS; do cat "$BASE_DIR/${p}_precheck.sh" 2>/dev/null; done | sha256sum | awk '{print $1}'
 }
 
 # 이 서버에서 점검할 제품 (PRODUCTS=auto 면 실행 중인 프로세스로 판단)
@@ -209,8 +217,10 @@ flush_outbox() {
 #   - 에이전트 본체는 맨 마지막에 교체 → 다음 타이머 실행부터 새 버전 적용.
 update_scripts() {
   log "스크립트 업데이트 시작 (대시보드에서 다시 받기)"
-  local name code tmp fail=0
-  for name in apache_precheck.sh wildfly_precheck.sh tomcat_precheck.sh nginx_precheck.sh jboss6_precheck.sh webwas-precheck-agent.sh; do
+  local name code tmp fail=0 p _names
+  # 받을 파일 목록은 ALL_PRODUCTS 에서 만든다(제품을 추가해도 여기서 빠뜨리지 않도록). 에이전트 본체는 맨 마지막.
+  local _names=""; for p in $ALL_PRODUCTS; do _names="$_names ${p}_precheck.sh"; done; _names="$_names webwas-precheck-agent.sh"
+  for name in $_names; do
     code="$(api "files/$name" -X GET)"
     if [ "$code" = "200" ] && [ -s "$WORK/resp" ] && head -n1 "$WORK/resp" | grep -q '^#!' && bash -n "$WORK/resp" 2>/dev/null; then
       tmp="$BASE_DIR/.upd.$$.$name"
@@ -263,6 +273,12 @@ do_run() {
   fi
   for p in $products; do
     script="$BASE_DIR/${p}_precheck.sh"
+    # 스크립트가 아직 없으면(업데이트 지연 등) 그 제품만 건너뛴다. 죽지 않음 → 나머지 제품은 정상 점검.
+    if [ ! -r "$script" ]; then
+      log "점검 스크립트 없음, 건너뜀: $script ([스크립트 업데이트] 필요)"
+      fail_list="$fail_list $p(스크립트없음)"
+      continue
+    fi
     args=()
     [ -n "${RECENT_DAYS:-}" ] && args+=(-d "$RECENT_DAYS")
     [ -n "${MAX_LOG_SCAN_MB:-}" ] && [ "$MAX_LOG_SCAN_MB" -gt 0 ] 2>/dev/null && args+=(-m "$MAX_LOG_SCAN_MB")

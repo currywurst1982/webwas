@@ -120,6 +120,17 @@ class NginxTest {
         assertEquals(Arrays.stream(Product.values()).map(p -> p.id).toList(), List.of(m.group(1).split(" ")));
     }
 
+    /** 대시보드의 파일 제공 허용 목록에 모든 제품 점검 스크립트 + 에이전트/설치 파일이 있어야 한다.
+     *  (하나라도 빠지면 그 스크립트가 404 가 되어 에이전트가 업데이트로 받지 못함 → 2.10.0 오프라인 사고의 원인) */
+    @Test
+    void filesEndpointServesEveryProductScript() {
+        for (Product p : Product.values()) {
+            assertTrue(AgentApiServlet.FILES.contains(p.script), "files 허용목록 누락: " + p.script);
+        }
+        assertTrue(AgentApiServlet.FILES.contains("webwas-precheck-agent.sh"));
+        assertTrue(AgentApiServlet.FILES.contains("install.sh"));
+    }
+
     private static Report.Finding find(Report r, String sec, String text) {
         return r.findings.stream().filter(f -> sec.equals(f.section) && f.text.contains(text)).findFirst()
                 .orElseThrow(() -> new AssertionError("없음: " + text));

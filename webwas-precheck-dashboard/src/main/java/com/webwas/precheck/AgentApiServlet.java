@@ -24,8 +24,17 @@ import java.util.logging.Logger;
 @WebServlet("/agent-api/*")
 public class AgentApiServlet extends HttpServlet {
     private static final Logger LOG = Logger.getLogger(AgentApiServlet.class.getName());
-    public static final Set<String> FILES = Set.of("install.sh", "webwas-precheck-agent.sh",
-            "apache_precheck.sh", "wildfly_precheck.sh", "tomcat_precheck.sh", "nginx_precheck.sh");
+    // 에이전트가 /agent-api/files/ 로 받을 수 있는 파일 허용 목록.
+    // 제품 스크립트는 Product enum 에서 자동으로 채운다(제품을 추가해도 여기서 빠뜨리지 않도록 — 빠지면 404 로 업데이트 불가).
+    public static final Set<String> FILES = buildFiles();
+
+    private static Set<String> buildFiles() {
+        java.util.Set<String> s = new java.util.HashSet<>();
+        s.add("install.sh");
+        s.add("webwas-precheck-agent.sh");
+        for (Product p : Product.values()) s.add(p.script);
+        return Set.copyOf(s);
+    }
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {

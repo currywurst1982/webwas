@@ -74,6 +74,8 @@ public class LatestVersion {
             case TOMCAT -> "https://downloads.apache.org/tomcat/";
             // nginx.org 다운로드 페이지의 원본 XML (GitHub nginx/nginx.org 저장소)
             case NGINX -> "https://raw.githubusercontent.com/nginx/nginx.org/main/xml/versions.xml";
+            // JBoss AS 6 은 EOL 이라 upstream 최신 버전 목록이 없음(조회하지 않음). refresh() 에서 건너뜀.
+            case JBOSS6 -> "";
         };
     }
 
@@ -84,6 +86,8 @@ public class LatestVersion {
             case WILDFLY -> "41.0.1.Final";
             case TOMCAT -> "11.0.27,10.1.61,9.0.123";
             case NGINX -> "1.30.6";
+            // JBoss AS 6 은 지원 종료(EOL). 비교 대상 "최신 안전 버전"이 없으므로 표시용 문구만 둔다.
+            case JBOSS6 -> "지원 종료(EOL)";
         };
     }
 
@@ -93,6 +97,7 @@ public class LatestVersion {
             case WILDFLY -> "41.0.1.Final";
             case TOMCAT -> "11.0.27, 10.1.61, 9.0.123";
             case NGINX -> "1.30.6";
+            case JBOSS6 -> "6.0.0";
         };
     }
 
@@ -120,6 +125,8 @@ public class LatestVersion {
             case APACHE -> APACHE_VERSION.matcher(v.trim()).matches();
             case WILDFLY -> WILDFLY_VERSION.matcher(v.trim()).matches();
             case TOMCAT, NGINX -> normalize(p, v) != null;
+            // JBoss AS 6 은 추적하는 "유효한 최신 버전"이 없음(관리자 수동 지정 대상 아님).
+            case JBOSS6 -> false;
         };
     }
 
@@ -203,6 +210,8 @@ public class LatestVersion {
      */
     public String latestFor(String version) {
         if (version == null) return null;
+        // JBoss AS 6 은 "올려야 할 안전 버전"이 없음(교체가 답). 버전 비교를 하지 않는다.
+        if (product == Product.JBOSS6) return null;
         String cur = current();
         if (!product.branched()) return cur;
         String br = branch(version);
@@ -228,6 +237,8 @@ public class LatestVersion {
     /** 최신 미만인가 (버전을 모르면 false). Tomcat 지원 종료 브랜치는 항상 true */
     public boolean below(String version) {
         if (version == null) return false;
+        // JBoss AS 6 은 버전이 무엇이든 EOL → 항상 '최신 미만'으로 보아 자동 점검 제외(skipUpToDate)에서 빠지지 않게 한다.
+        if (product == Product.JBOSS6) return true;
         String l = latestFor(version);
         if (l == null) return product.branched() && !newerThanAll(version);
         return ReportParser.compareVersions(version, l) < 0;
@@ -276,6 +287,14 @@ public class LatestVersion {
     public void refresh() {
         String found = null;
         String error = null;
+        // JBoss AS 6 은 EOL 이라 upstream 최신 버전 목록이 없음 → 조회 시도 자체를 건너뛴다(빈 URL 조회로 인한 오류 방지).
+        if (product == Product.JBOSS6) {
+            synchronized (this) {
+                autoCheckedAt = System.currentTimeMillis();
+                autoError = "지원 종료(EOL) 제품 — 최신 버전을 추적하지 않습니다. 교체가 근본 대책입니다.";
+            }
+            return;
+        }
         try {
             if (product == Product.TOMCAT) {
                 found = fetchTomcat();

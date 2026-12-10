@@ -27,7 +27,7 @@ public final class ReportParser {
     private static final Pattern FILE_NAME = Pattern.compile(
             // 에이전트 이름에 밑줄(_) 허용. 구분자는 '__' 이고 이름에는 '__' 가 올 수 없으므로, 첫 '__' 에서 멈추도록 비탐욕(+?)
             // 끝에 _home... (꺼져 있는/대기 WildFly 를 -H 로 디스크 점검한 리포트, pid 대신 설치 폴더 이름 태그) 가 올 수 있음.
-            "^(?:agent-([A-Za-z0-9._-]+?)__)?(apache|wildfly|tomcat|nginx)_precheck_(.+)_(\\d{8})_(\\d{6})(?:_pid(\\d+))?(?:_home[0-9A-Za-z_]*)?\\.txt$");
+            "^(?:agent-([A-Za-z0-9._-]+?)__)?(apache|wildfly|tomcat|nginx|jboss6)_precheck_(.+)_(\\d{8})_(\\d{6})(?:_pid(\\d+))?(?:_home[0-9A-Za-z_]*)?\\.txt$");
     private static final Pattern SECTION = Pattern.compile("^ \\[(\\d)\\] ");
     private static final Pattern FINDING = Pattern.compile("^\\[(위험|주의|양호|정보)\\] (.*)$");
     private static final Pattern NOT_APPLICABLE = Pattern.compile("^\\[미해당\\] (CVE-\\d+-\\d+) \\((\\w+)\\) - 필요 모듈\\((.*)\\) 미사용");
@@ -221,6 +221,7 @@ public final class ReportParser {
             case WILDFLY -> interpretWildfly(r, body);
             case TOMCAT -> interpretTomcat(r, body);
             case NGINX -> interpretNginx(r, body);
+            case JBOSS6 -> interpretJboss6(r, body);
         }
 
         if ("2".equals(section)) {
@@ -366,6 +367,41 @@ public final class ReportParser {
         } else if (body.startsWith("메인 설정 파일을 읽지 못했습니다")) {
             r.dataQuality.add("메인 설정 파일을 읽지 못해 설정 점검이 불완전합니다.");
         } else if (body.startsWith("버전을 해석하지 못했습니다") || body.startsWith("WildFly 설치 폴더를 찾지 못했습니다")) {
+            r.dataQuality.add("스크립트가 초기 단계에서 중단되었습니다: " + body);
+        }
+    }
+
+    /**
+     * JBoss AS 6(구형/EOL). WildFly 와 구조가 다르므로 CVE-버전 매칭은 하지 않고,
+     * 서버 정보(설치 폴더·버전·실행 계정·프로파일)와 데이터 품질 경고만 뽑는다.
+     * 점검의 핵심 판정([위험] EOL·위험 엔드포인트 노출·침해 흔적)은 스크립트가 낸 섹션 텍스트가 그대로 담당한다.
+     */
+    private static void interpretJboss6(Report r, String body) {
+        if (body.startsWith("설치 폴더: ")) {
+            r.binary = body.substring("설치 폴더: ".length()).trim();
+        } else if (body.startsWith("버전 정보: ")) {
+            r.versionLine = body.substring("버전 정보: ".length()).trim();
+            Matcher v = VERSION_WILDFLY.matcher(r.versionLine);   // "6.0.0.M1" / "6.1.0.Final" 형식과 동일
+            if (v.find()) r.version = v.group(1);
+        } else if (body.startsWith("실행 모드: ")) {
+            r.runMode = body.substring("실행 모드: ".length()).trim();
+        } else if (body.startsWith("프로파일: ")) {
+            r.confArg = body.substring("프로파일: ".length()).trim();
+        } else if (body.startsWith("실행 계정: ")) {
+            r.runUser = body.substring("실행 계정: ".length()).trim();
+        } else if (body.startsWith("실행 계정이 root")) {
+            r.runUser = "root";
+        } else if (body.startsWith("지원 종료(EOL)") || body.startsWith("JBoss AS 6")) {
+            r.eol = true;
+        } else if (body.startsWith("접근 로그 파일을 찾지 못했습니다")) {
+            r.dataQuality.add("접근 로그가 없어 로그 기반 침해 흔적 점검이 수행되지 않았습니다.");
+        } else if (body.startsWith("server.log 를 찾지 못했습니다")) {
+            r.dataQuality.add("server.log 를 찾지 못해 로그 기반 공격 흔적 점검이 수행되지 않았습니다.");
+        } else if (body.startsWith("배포 폴더를 찾지 못했습니다")) {
+            r.dataQuality.add("배포 폴더를 찾지 못해 웹쉘 JSP 점검이 수행되지 않았습니다.");
+        } else if (body.startsWith("unzip/python3 이 없어")) {
+            r.dataQuality.add("unzip/python3 이 없어 압축된 배포 파일(war/ear) 안의 웹쉘 점검이 수행되지 않았습니다.");
+        } else if (body.startsWith("JBoss 설치 폴더를 찾지 못했습니다")) {
             r.dataQuality.add("스크립트가 초기 단계에서 중단되었습니다: " + body);
         }
     }

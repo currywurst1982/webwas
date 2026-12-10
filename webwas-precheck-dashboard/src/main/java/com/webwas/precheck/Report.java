@@ -233,6 +233,7 @@ public class Report {
             case APACHE -> "EOL";
             case WILDFLY -> "javax 계열";
             case TOMCAT, NGINX -> "지원 종료";
+            case JBOSS6 -> "지원 종료(EOL)";
         };
     }
 

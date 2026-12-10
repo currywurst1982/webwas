@@ -10,7 +10,7 @@
 #
 #  하는 일
 #   1) /opt/webwas-precheck-agent 에 webwas-precheck-agent.sh 와 점검 스크립트 3개
-#      (apache_precheck.sh, wildfly_precheck.sh, tomcat_precheck.sh, nginx_precheck.sh) 설치
+#      (apache_precheck.sh, wildfly_precheck.sh, tomcat_precheck.sh, nginx_precheck.sh, jboss6_precheck.sh) 설치
 #      (install.sh 와 같은 폴더에 파일이 있으면 그것을, 없으면 대시보드에서 받음)
 #      어떤 제품을 점검할지는 에이전트가 점검할 때마다 실행 중인 프로세스로 자동 판단(PRODUCTS=auto)
 #   2) /etc/webwas-precheck-agent.conf 생성 (권한 600, 토큰 저장)
@@ -70,7 +70,7 @@ fi
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 HERE="$(cd "$(dirname "$0")" && pwd)"
-for f in webwas-precheck-agent.sh apache_precheck.sh wildfly_precheck.sh tomcat_precheck.sh nginx_precheck.sh; do
+for f in webwas-precheck-agent.sh apache_precheck.sh wildfly_precheck.sh tomcat_precheck.sh nginx_precheck.sh jboss6_precheck.sh; do
   if [ -f "$HERE/$f" ]; then
     cp "$HERE/$f" "$TMP/$f"
     say "$f : 같은 폴더의 파일 사용"
@@ -86,10 +86,11 @@ done
 mkdir -p "$DEST"
 chmod 700 "$DEST"
 install -m 700 "$TMP/webwas-precheck-agent.sh" "$DEST/webwas-precheck-agent.sh"
-for f in apache_precheck.sh wildfly_precheck.sh tomcat_precheck.sh nginx_precheck.sh; do install -m 700 "$TMP/$f" "$DEST/$f"; done
+for f in apache_precheck.sh wildfly_precheck.sh tomcat_precheck.sh nginx_precheck.sh jboss6_precheck.sh; do install -m 700 "$TMP/$f" "$DEST/$f"; done
 
 # 기존 설정의 선택 항목은 유지
 OLD_RECENT=""; OLD_TIMEOUT=""; OLD_PRODUCTS=""; OLD_A=""; OLD_W=""; OLD_T=""; OLD_N=""; OLD_WS=""; OLD_TS=""; OLD_WE=""; OLD_WR=""
+OLD_JH=""; OLD_JP=""; OLD_JL=""; OLD_JS=""; OLD_JW=""
 if [ -r "$CONF" ]; then
   OLD_RECENT="$(sed -n 's/^RECENT_DAYS=//p' "$CONF" | tail -n1)"
   OLD_TIMEOUT="$(sed -n 's/^RUN_TIMEOUT=//p' "$CONF" | tail -n1)"
@@ -102,6 +103,11 @@ if [ -r "$CONF" ]; then
   OLD_TS="$(sed -n 's/^TOMCAT_SERVER_LOG_PATHS=//p' "$CONF" | tail -n1)"
   OLD_WE="$(sed -n 's/^WILDFLY_EXTRA_HOMES=//p' "$CONF" | tail -n1)"
   OLD_WR="$(sed -n 's/^WILDFLY_WEBROOTS=//p' "$CONF" | tail -n1)"
+  OLD_JH="$(sed -n 's/^JBOSS6_HOME=//p' "$CONF" | tail -n1)"
+  OLD_JP="$(sed -n 's/^JBOSS6_PROFILE=//p' "$CONF" | tail -n1)"
+  OLD_JL="$(sed -n 's/^JBOSS6_LOG_PATHS=//p' "$CONF" | tail -n1)"
+  OLD_JS="$(sed -n 's/^JBOSS6_SERVER_LOG_PATHS=//p' "$CONF" | tail -n1)"
+  OLD_JW="$(sed -n 's/^JBOSS6_WEBROOTS=//p' "$CONF" | tail -n1)"
   cp -p "$CONF" "$CONF.bak"
 fi
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
@@ -132,6 +138,16 @@ WILDFLY_EXTRA_HOMES=${OLD_WE:-}
 # 실제 서비스되는 웹 폴더를 웹쉘 추가 점검할 때만 (공백으로 여러 개). 배포 폴더가 비표준 위치라 자동 탐지가 안 될 때.
 # 예: '/WAS_DATA/webRoot/serpcshome /PRJ/PORTAL/serphome/src/scms'
 WILDFLY_WEBROOTS=${OLD_WR:-}
+# 구형 JBoss AS 6(run.jar/org.jboss.Main 로 기동, WildFly 와 다른 EOL 제품) 점검용 (지정할 때만).
+# JBOSS6_HOME 를 지정하면 꺼져 있어도 jboss6 점검이 자동 포함됨(디스크 기준). 예: '/opt/jboss-6.0.0.M1'
+JBOSS6_HOME=${OLD_JH:-}
+# 점검할 서버 프로파일(기본 default). 예: 'production'
+JBOSS6_PROFILE=${OLD_JP:-}
+# 접근 로그/서버 로그가 표준 위치가 아닐 때만 (jboss6 -l / -s 값)
+JBOSS6_LOG_PATHS=${OLD_JL:-}
+JBOSS6_SERVER_LOG_PATHS=${OLD_JS:-}
+# 실제 서비스되는 웹 폴더를 웹쉘 추가 점검할 때만 (공백으로 여러 개)
+JBOSS6_WEBROOTS=${OLD_JW:-}
 EOF
 chmod 600 "$CONF"
 say "설정 파일 작성: $CONF"

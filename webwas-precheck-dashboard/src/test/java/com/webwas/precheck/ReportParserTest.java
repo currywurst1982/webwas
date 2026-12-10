@@ -187,6 +187,34 @@ class ReportParserTest {
     }
 
     @Test
+    void jboss6ReportParsesAsOwnProduct() {
+        // 구형 JBoss AS 6 리포트: (1) 머리글로 JBOSS6 제품 인식, (2) 파일명(에이전트 접두어·_home 태그) 파싱,
+        // (3) 섹션[4]의 [위험]이 침해 의심(compromise)로 집계되는지, (4) EOL 플래그.
+        String text = "JBoss AS 6 패치 전 보안 사전 점검  |  호스트: legacy01  |  일시: 2026-12-10 09:00:00\n"
+                + "==================================================================\n"
+                + " [1] 버전 / 설치 / 실행 상태\n"
+                + "==================================================================\n"
+                + "[정보] 설치 폴더: /opt/jboss-6.0.0.M1\n"
+                + "[정보] 프로파일: default\n"
+                + "[위험] 지원 종료(EOL) 제품입니다. JBoss AS 6(및 상용 EAP 6 계열)은 보안 패치가 제공되지 않습니다.\n"
+                + " [4] 침해 흔적 점검 (이미 해킹당했는지)\n"
+                + "[위험] HTTP Invoker 배포됨(JMXInvokerServlet/EJBInvokerServlet 등) → 역직렬화 RCE 표면\n"
+                + " 점검 요약\n"
+                + "  [위험] 2건   [주의] 0건   [양호] 3건   [정보] 2건\n";
+        Report r = ReportParser.parse(
+                "agent-was_legacy__jboss6_precheck_legacy01_20261210_090000_home_opt_jboss_6_0_0_M1.txt", text);
+        assertEquals(Product.JBOSS6, r.product);
+        assertEquals("was_legacy", r.source);
+        assertNull(r.pid);
+        assertEquals("legacy01", r.host);
+        assertEquals("/opt/jboss-6.0.0.M1", r.binary);
+        assertEquals("default", r.confArg);
+        assertTrue(r.eol);
+        assertEquals(2, r.risk);
+        assertTrue(r.compromiseSuspected(), "섹션[4]의 [위험]은 침해 의심으로 집계돼야 함");
+    }
+
+    @Test
     void missingSummaryIsDataQualityWarning() {
         String text = "WildFly 패치 전 보안 사전 점검  |  호스트: h  |  일시: 2026-10-16 09:00:00\n"
                 + " [1] 버전 및 설치 방식 확인\n"

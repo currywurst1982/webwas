@@ -14,7 +14,10 @@ public enum Product {
     APACHE("apache", "Apache", "apache_precheck.sh", "Apache 패치 전 보안 사전 점검"),
     WILDFLY("wildfly", "WildFly", "wildfly_precheck.sh", "WildFly 패치 전 보안 사전 점검"),
     TOMCAT("tomcat", "Tomcat", "tomcat_precheck.sh", "Tomcat 패치 전 보안 사전 점검"),
-    NGINX("nginx", "Nginx", "nginx_precheck.sh", "Nginx 패치 전 보안 사전 점검");
+    NGINX("nginx", "Nginx", "nginx_precheck.sh", "Nginx 패치 전 보안 사전 점검"),
+    // JBoss AS 6 은 WildFly/AS7+ 와 구조가 완전히 다른 구형(EOL) 제품. 최신 버전 추적·CVE 피드가 없음(교체가 근본 대책).
+    // 반드시 enum 의 '맨 끝'에 둘 것: 점검 스크립트 SHA-256 계산 순서(에이전트 ALL_PRODUCTS 끝에 jboss6)를 보존해야 기존 4개 제품의 해시가 바뀌지 않음.
+    JBOSS6("jboss6", "JBoss AS 6", "jboss6_precheck.sh", "JBoss AS 6 패치 전 보안 사전 점검");
 
     public final String id;
     public final String label;

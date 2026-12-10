@@ -115,7 +115,7 @@ class NginxTest {
     @Test
     void agentProductOrderMatchesDashboard() throws Exception {
         String agent = Files.readString(Path.of("scripts/webwas-precheck-agent.sh"), StandardCharsets.UTF_8);
-        Matcher m = Pattern.compile("(?m)^ALL_PRODUCTS=\"([a-z ]+)\"").matcher(agent);
+        Matcher m = Pattern.compile("(?m)^ALL_PRODUCTS=\"([a-z0-9 ]+)\"").matcher(agent);
         assertTrue(m.find());
         assertEquals(Arrays.stream(Product.values()).map(p -> p.id).toList(), List.of(m.group(1).split(" ")));
     }

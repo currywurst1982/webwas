@@ -8,6 +8,7 @@
 #    WildFly        → wildfly_precheck.sh
 #    Tomcat         → tomcat_precheck.sh
 #    Nginx          → nginx_precheck.sh
+#    JBoss AS 6(구형) → jboss6_precheck.sh   (WildFly/AS7+ 와 구조가 다른 EOL 제품. run.jar/org.jboss.Main 로 기동)
 #  점검 직전에 대시보드에서 제품별 최신 CVE 목록(/agent-api/cve/제품)을 받아 스크립트에 넘깁니다(PRECHECK_CVE_DB).
 #  받지 못하면(대시보드 장애 등) 지난번에 받은 목록 → 스크립트 내장 목록 순서로 씁니다.
 #
@@ -47,12 +48,20 @@
 #    WILDFLY_WEBROOTS=         (실제 서비스되는 웹 폴더를 웹쉘 추가 점검. 공백으로 여러 개.
 #                               배포 폴더가 비표준 위치라 자동 탐지가 안 될 때. 파일 기반이라 인스턴스 꺼져 있어도 동작.
 #                               예: WILDFLY_WEBROOTS="/WAS_DATA/webRoot/serpcshome /PRJ/PORTAL/serphome/src/scms")
+#    JBOSS6_HOME=              (구형 JBoss AS 6 설치 폴더(JBOSS_HOME, run.jar 가 있는 곳). jboss6_precheck.sh -H 값.
+#                               지정하면 실행 중 JBoss 6 이 없어도(꺼져 있어도) jboss6 점검이 자동 포함됨.
+#                               예: JBOSS6_HOME="/opt/jboss-6.0.0.M1")
+#    JBOSS6_PROFILE=           (점검할 서버 프로파일. jboss6_precheck.sh -P 값. 기본값은 default.
+#                               예: JBOSS6_PROFILE="production")
+#    JBOSS6_LOG_PATHS=         (jboss6_precheck.sh -l 값, 접근 로그 경로를 직접 지정할 때(예: 앞단 Apache 로그))
+#    JBOSS6_SERVER_LOG_PATHS=  (jboss6_precheck.sh -s 값, server.log 가 표준 위치가 아닐 때)
+#    JBOSS6_WEBROOTS=          (실제 서비스되는 웹 폴더를 웹쉘 추가 점검. 공백으로 여러 개.)
 # =====================================================================
 
-AGENT_VERSION="2.9.3"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고) / 2.9.0: 꺼져 있는/대기 WildFly 인스턴스 추가 점검(WILDFLY_EXTRA_HOMES, -E) / 2.9.1: EXTRA_HOMES 지정 시 wildfly 자동 포함 + 작업폴더·설정파일명 지정(설치폴더|작업폴더|설정파일명) / 2.9.2: 설정파일명을 전체경로로 주면 그 폴더를 설정 폴더로 사용(표준 configuration 이 아니라 conf 등일 때) / 2.9.3: 실제 서비스되는 웹 폴더 웹쉘 추가 점검(WILDFLY_WEBROOTS, -W)
+AGENT_VERSION="2.10.0"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고) / 2.9.0: 꺼져 있는/대기 WildFly 인스턴스 추가 점검(WILDFLY_EXTRA_HOMES, -E) / 2.9.1: EXTRA_HOMES 지정 시 wildfly 자동 포함 + 작업폴더·설정파일명 지정(설치폴더|작업폴더|설정파일명) / 2.9.2: 설정파일명을 전체경로로 주면 그 폴더를 설정 폴더로 사용(표준 configuration 이 아니라 conf 등일 때) / 2.9.3: 실제 서비스되는 웹 폴더 웹쉘 추가 점검(WILDFLY_WEBROOTS, -W) / 2.10.0: 구형 JBoss AS 6(jboss6) 점검 추가 — 자동 탐지(org.jboss.Main/run.jar) + 꺼진 인스턴스 JBOSS6_HOME 지정
 CONF="${WEBWAS_PRECHECK_AGENT_CONF:-/etc/webwas-precheck-agent.conf}"
 BASE_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-ALL_PRODUCTS="apache wildfly tomcat nginx"   # 순서 고정 (스크립트 SHA-256 계산 순서 = 대시보드 Product 순서와 같음)
+ALL_PRODUCTS="apache wildfly tomcat nginx jboss6"   # 순서 고정 (스크립트 SHA-256 계산 순서 = 대시보드 Product 순서와 같음). jboss6 은 반드시 맨 끝.
 OUTBOX="$BASE_DIR/outbox"
 CVE_DIR="$BASE_DIR/cve"
 SENT="$BASE_DIR/sent"
@@ -110,6 +119,10 @@ detect_products() {
   printf '%s\n' "$ps_out" | grep -q 'jboss-modules\.jar' && out="$out wildfly"
   printf '%s\n' "$ps_out" | grep -q 'org\.apache\.catalina\.startup\.Bootstrap' && out="$out tomcat"
   printf '%s\n' "$ps_out" | grep -qE '^nginx[[:space:]]+nginx: master process' && out="$out nginx"
+  # JBoss AS 6(구형) = run.jar + org.jboss.Main 으로 기동. WildFly/AS7+(jboss-modules.jar)와 겹치지 않도록
+  # jboss-modules.jar 가 없는 경우에만 jboss6 로 본다.
+  if ! printf '%s\n' "$ps_out" | grep -q 'jboss-modules\.jar' \
+     && printf '%s\n' "$ps_out" | grep -qE 'org\.jboss\.Main|/run\.jar'; then out="$out jboss6"; fi
   echo "${out# }"
 }
 
@@ -197,7 +210,7 @@ flush_outbox() {
 update_scripts() {
   log "스크립트 업데이트 시작 (대시보드에서 다시 받기)"
   local name code tmp fail=0
-  for name in apache_precheck.sh wildfly_precheck.sh tomcat_precheck.sh nginx_precheck.sh webwas-precheck-agent.sh; do
+  for name in apache_precheck.sh wildfly_precheck.sh tomcat_precheck.sh nginx_precheck.sh jboss6_precheck.sh webwas-precheck-agent.sh; do
     code="$(api "files/$name" -X GET)"
     if [ "$code" = "200" ] && [ -s "$WORK/resp" ] && head -n1 "$WORK/resp" | grep -q '^#!' && bash -n "$WORK/resp" 2>/dev/null; then
       tmp="$BASE_DIR/.upd.$$.$name"
@@ -236,6 +249,11 @@ do_run() {
     products="${products:+$products }wildfly"
     log "WILDFLY_EXTRA_HOMES 지정됨 → 실행 중 WildFly 가 없어도 wildfly 점검을 포함합니다."
   fi
+  # JBOSS6_HOME 가 지정돼 있으면, 실행 중인 JBoss AS 6 이 없어도(꺼져 있어도) jboss6 점검을 반드시 포함
+  if [ -n "${JBOSS6_HOME:-}" ] && ! printf ' %s ' "$products" | grep -q ' jboss6 '; then
+    products="${products:+$products }jboss6"
+    log "JBOSS6_HOME 지정됨 → 실행 중 JBoss AS 6 이 없어도 jboss6 점검을 포함합니다."
+  fi
   if [ -z "$products" ]; then
     msg="점검할 제품을 찾지 못함 (실행 중인 Apache/WildFly/Tomcat/Nginx 없음. 꺼져 있으면 설정 파일에 PRODUCTS=\"apache\" 처럼 지정)"
     log "점검 종료: $msg"
@@ -253,11 +271,13 @@ do_run() {
       wildfly) lp="${WILDFLY_LOG_PATHS:-}" ;;
       tomcat) lp="${TOMCAT_LOG_PATHS:-}" ;;
       nginx) lp="${NGINX_LOG_PATHS:-}" ;;
+      jboss6) lp="${JBOSS6_LOG_PATHS:-}" ;;
     esac
     [ -n "$lp" ] && args+=(-l "$lp")
     case "$p" in
       wildfly) slp="${WILDFLY_SERVER_LOG_PATHS:-}" ;;
       tomcat) slp="${TOMCAT_SERVER_LOG_PATHS:-}" ;;
+      jboss6) slp="${JBOSS6_SERVER_LOG_PATHS:-}" ;;
       *) slp="" ;;
     esac
     [ -n "$slp" ] && args+=(-s "$slp")
@@ -265,6 +285,12 @@ do_run() {
     [ "$p" = wildfly ] && [ -n "${WILDFLY_EXTRA_HOMES:-}" ] && args+=(-E "$WILDFLY_EXTRA_HOMES")
     # 실제 서비스되는 웹 폴더(비표준 배포 위치)를 웹쉘 추가 점검 (파일 기반, 인스턴스 꺼져 있어도 동작)
     [ "$p" = wildfly ] && [ -n "${WILDFLY_WEBROOTS:-}" ] && args+=(-W "$WILDFLY_WEBROOTS")
+    # JBoss AS 6: 설치 폴더(-H)·프로파일(-P)·추가 웹 폴더(-W). 꺼져 있는 인스턴스는 -H 로 디스크 기준 점검.
+    if [ "$p" = jboss6 ]; then
+      [ -n "${JBOSS6_HOME:-}" ]    && args+=(-H "$JBOSS6_HOME")
+      [ -n "${JBOSS6_PROFILE:-}" ] && args+=(-P "$JBOSS6_PROFILE")
+      [ -n "${JBOSS6_WEBROOTS:-}" ] && args+=(-W "$JBOSS6_WEBROOTS")
+    fi
     cve="$(fetch_cve "$p")"
     log "점검 시작: $script ${args[*]}${cve:+ (CVE 목록: $cve)}"
     # 점검을 백그라운드 자식으로 돌리고 그 PID 를 기록 → keepalive 가 '점검 중단' 지시를 받으면 이 PID 트리를 죽일 수 있음.
@@ -283,7 +309,7 @@ do_run() {
   n_made=0
   while IFS= read -r f; do
     mv -f "$f" "$OUTBOX/" && n_made=$((n_made+1))
-  done < <(find /tmp -maxdepth 1 -type f \( -name 'apache_precheck_*.txt' -o -name 'wildfly_precheck_*.txt' -o -name 'tomcat_precheck_*.txt' -o -name 'nginx_precheck_*.txt' \) -newer "$marker" 2>/dev/null)
+  done < <(find /tmp -maxdepth 1 -type f \( -name 'apache_precheck_*.txt' -o -name 'wildfly_precheck_*.txt' -o -name 'tomcat_precheck_*.txt' -o -name 'nginx_precheck_*.txt' -o -name 'jboss6_precheck_*.txt' \) -newer "$marker" 2>/dev/null)
   n_sent="$(flush_outbox)"
 
   # 메시지는 "실제 성공"을 앞세운다. 리포트를 하나라도 만들어 전송했으면(= 정상 점검됨)

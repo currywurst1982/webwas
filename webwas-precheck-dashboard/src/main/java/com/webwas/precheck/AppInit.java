@@ -52,7 +52,10 @@ public class AppInit implements ServletContextListener {
             Product.APACHE, Pattern.compile("^LATEST_VER=\"(2\\.4\\.\\d+)\"", Pattern.MULTILINE),
             Product.WILDFLY, Pattern.compile("^LATEST_FINAL=\"([0-9A-Za-z.]+)\"", Pattern.MULTILINE),
             Product.TOMCAT, Pattern.compile("^LATEST_BRANCHES=\"([0-9. ]+)\"", Pattern.MULTILINE),
-            Product.NGINX, Pattern.compile("^LATEST_BRANCHES=\"([0-9. ]+)\"", Pattern.MULTILINE));
+            Product.NGINX, Pattern.compile("^LATEST_BRANCHES=\"([0-9. ]+)\"", Pattern.MULTILINE),
+            // JBoss AS 6 은 EOL 제품이라 스크립트에 "최신 기준 버전"이 없음. 절대 매칭되지 않는 패턴을 넣어
+            // SCRIPT_BASELINE.get(JBOSS6) 가 null 이 되는 것(= NPE 로 앱 기동 실패)만 막는다. baseline 은 없는 상태로 둔다.
+            Product.JBOSS6, Pattern.compile("^__JBOSS6_NO_BASELINE__$", Pattern.MULTILINE));
     private static final long REFRESH_HOURS = 12;
     private ScheduledExecutorService scheduler;
     /**

@@ -36,9 +36,12 @@
 #    NGINX_LOG_PATHS=    (nginx_precheck.sh   -l 값)
 #    WILDFLY_SERVER_LOG_PATHS= (wildfly_precheck.sh -s 값, server.log 가 표준 위치가 아닐 때)
 #    TOMCAT_SERVER_LOG_PATHS=  (tomcat_precheck.sh  -s 값, catalina.out 등이 logs 폴더 밖에 있을 때)
+#    WILDFLY_EXTRA_HOMES=      (꺼져 있는/대기 WildFly 설치 폴더도 추가 점검. 공백으로 여러 개.
+#                               실행 중 인스턴스에 더해 '디스크 기준'으로 점검함.
+#                               예: WILDFLY_EXTRA_HOMES="/opt/wildfly-standby1 /opt/wildfly-standby2")
 # =====================================================================
 
-AGENT_VERSION="2.8.0"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고)
+AGENT_VERSION="2.9.0"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고) / 2.9.0: 꺼져 있는/대기 WildFly 인스턴스 추가 점검(WILDFLY_EXTRA_HOMES, -E)
 CONF="${WEBWAS_PRECHECK_AGENT_CONF:-/etc/webwas-precheck-agent.conf}"
 BASE_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 ALL_PRODUCTS="apache wildfly tomcat nginx"   # 순서 고정 (스크립트 SHA-256 계산 순서 = 대시보드 Product 순서와 같음)
@@ -244,6 +247,8 @@ do_run() {
       *) slp="" ;;
     esac
     [ -n "$slp" ] && args+=(-s "$slp")
+    # 꺼져 있는/대기(standby) WildFly 인스턴스도 추가로 점검 (설치 폴더 목록을 설정 파일에서 지정)
+    [ "$p" = wildfly ] && [ -n "${WILDFLY_EXTRA_HOMES:-}" ] && args+=(-E "$WILDFLY_EXTRA_HOMES")
     cve="$(fetch_cve "$p")"
     log "점검 시작: $script ${args[*]}${cve:+ (CVE 목록: $cve)}"
     # 점검을 백그라운드 자식으로 돌리고 그 PID 를 기록 → keepalive 가 '점검 중단' 지시를 받으면 이 PID 트리를 죽일 수 있음.

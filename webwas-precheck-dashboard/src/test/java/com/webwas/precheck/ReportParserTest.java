@@ -164,6 +164,29 @@ class ReportParserTest {
     }
 
     @Test
+    void stoppedInstanceHomeTaggedFilenameParses() {
+        // 꺼져 있는/대기 WildFly 를 -E(=-H) 로 점검하면 파일명이 ..._home<태그>_<폴더이름>.txt 꼴이다.
+        // (1) 에이전트가 보낸 리포트의 source(에이전트 이름)와 (2) pid=null 이 정상 인식돼야 하고,
+        // (3) 같은 호스트의 서로 다른 설치 폴더는 다른 instanceKey 를 가져 서로 덮어쓰지 않아야 한다.
+        String head = "WildFly 패치 전 보안 사전 점검  |  호스트: was07  |  일시: 2026-10-16 09:00:00\n"
+                + "==================================================================\n"
+                + " [1] 버전 및 설치 방식 확인\n"
+                + "==================================================================\n";
+        Report s1 = ReportParser.parse(
+                "agent-web_01__wildfly_precheck_was07_20261016_090001_home1_wildfly_standby1.txt",
+                head + "[정보] 설치 폴더: /opt/wildfly-standby1\n");
+        Report s2 = ReportParser.parse(
+                "agent-web_01__wildfly_precheck_was07_20261016_090002_home2_wildfly_standby2.txt",
+                head + "[정보] 설치 폴더: /opt/wildfly-standby2\n");
+        assertEquals("web_01", s1.source);          // 수동 업로드(null)로 오인되면 안 됨
+        assertEquals(Product.WILDFLY, s1.product);
+        assertNull(s1.pid);                           // 꺼진 인스턴스는 PID 가 없음
+        assertEquals("was07", s1.host);
+        assertEquals("2026-10-16 09:00:00", s1.checkedAt);
+        assertFalse(s1.instanceKey().equals(s2.instanceKey()), "설치 폴더가 다르면 인스턴스 키도 달라야 함");
+    }
+
+    @Test
     void missingSummaryIsDataQualityWarning() {
         String text = "WildFly 패치 전 보안 사전 점검  |  호스트: h  |  일시: 2026-10-16 09:00:00\n"
                 + " [1] 버전 및 설치 방식 확인\n"

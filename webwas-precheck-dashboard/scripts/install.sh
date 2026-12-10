@@ -89,7 +89,7 @@ install -m 700 "$TMP/webwas-precheck-agent.sh" "$DEST/webwas-precheck-agent.sh"
 for f in apache_precheck.sh wildfly_precheck.sh tomcat_precheck.sh nginx_precheck.sh; do install -m 700 "$TMP/$f" "$DEST/$f"; done
 
 # 기존 설정의 선택 항목은 유지
-OLD_RECENT=""; OLD_TIMEOUT=""; OLD_PRODUCTS=""; OLD_A=""; OLD_W=""; OLD_T=""; OLD_N=""; OLD_WS=""; OLD_TS=""
+OLD_RECENT=""; OLD_TIMEOUT=""; OLD_PRODUCTS=""; OLD_A=""; OLD_W=""; OLD_T=""; OLD_N=""; OLD_WS=""; OLD_TS=""; OLD_WE=""
 if [ -r "$CONF" ]; then
   OLD_RECENT="$(sed -n 's/^RECENT_DAYS=//p' "$CONF" | tail -n1)"
   OLD_TIMEOUT="$(sed -n 's/^RUN_TIMEOUT=//p' "$CONF" | tail -n1)"
@@ -100,6 +100,7 @@ if [ -r "$CONF" ]; then
   OLD_N="$(sed -n 's/^NGINX_LOG_PATHS=//p' "$CONF" | tail -n1)"
   OLD_WS="$(sed -n 's/^WILDFLY_SERVER_LOG_PATHS=//p' "$CONF" | tail -n1)"
   OLD_TS="$(sed -n 's/^TOMCAT_SERVER_LOG_PATHS=//p' "$CONF" | tail -n1)"
+  OLD_WE="$(sed -n 's/^WILDFLY_EXTRA_HOMES=//p' "$CONF" | tail -n1)"
   cp -p "$CONF" "$CONF.bak"
 fi
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
@@ -124,6 +125,9 @@ NGINX_LOG_PATHS=${OLD_N:-}
 # 서버 로그가 표준 위치가 아닐 때만 (제품별 -s 값, 자동 탐색에 더해서 읽음). 예: '/applog/wildfly/server.log*'
 WILDFLY_SERVER_LOG_PATHS=${OLD_WS:-}
 TOMCAT_SERVER_LOG_PATHS=${OLD_TS:-}
+# 꺼져 있는/대기(standby) WildFly 설치 폴더도 추가로 점검할 때만 (공백으로 여러 개). 예: '/opt/wildfly-standby1 /opt/wildfly-standby2'
+# 실행 중 인스턴스에 더해 '디스크 기준'으로 점검함(실행 계정·포트·관리 콘솔 노출 등 실행 중이어야 보는 항목은 제외).
+WILDFLY_EXTRA_HOMES=${OLD_WE:-}
 EOF
 chmod 600 "$CONF"
 say "설정 파일 작성: $CONF"

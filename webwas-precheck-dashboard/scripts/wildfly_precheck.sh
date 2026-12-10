@@ -25,8 +25,13 @@
 #      설치 폴더(jboss.home.dir)·서버 폴더(jboss.server.base.dir)·설정 파일(-c)을 따라갑니다.
 #    - 인스턴스가 여러 개면 각각 점검하고 리포트를 따로 만듭니다.
 #    - root 가 아니면 sudo 로 자동 재실행합니다(비밀번호를 물을 수 있음).
-#  선택 옵션: [-H WildFly설치폴더] [-d 일수] [-l '로그경로'] [-s '서버로그경로'] [-C CVE목록파일]
+#  선택 옵션: [-H WildFly설치폴더] [-E '추가폴더1 추가폴더2'] [-d 일수] [-l '로그경로'] [-s '서버로그경로'] [-C CVE목록파일]
 #    -H : WildFly 설치 폴더(JBOSS_HOME) 직접 지정 (WildFly 가 꺼져 있어 자동 탐지가 안 될 때)
+#    -E : 꺼져 있는/대기(standby) 인스턴스의 설치 폴더를 추가로 점검 (공백으로 여러 개, 작은따옴표로 감쌀 것)
+#         예: -E '/opt/wildfly-standby1 /opt/wildfly-standby2'
+#         실행 중 인스턴스(자동 탐지)에 '더해서' 각 폴더를 디스크 기준으로 점검합니다.
+#         주의: 꺼진 인스턴스는 실행 계정·바인딩 포트·관리 콘솔 노출처럼 '실행 중'이어야
+#               확인되는 항목은 점검되지 않습니다(그 항목의 '양호'는 실제 안전을 보장하지 않음).
 #    -d : "최근 변경 파일" 점검 기간(일). 기본 30
 #    -l : 접근 로그 경로 직접 지정 (와일드카드 가능, 반드시 작은따옴표로 감쌀 것)
 #         예: -l '/logs/wildfly/access_log*'
@@ -42,8 +47,9 @@ RECENT_DAYS=30
 LOG_PATHS=""
 SERVER_LOG_PATHS=""
 MAX_LOG_SCAN_MB=0          # 로그 1개당 최대 스캔 크기(MB). 0 = 무제한(전체). -m 로 지정.
+EXTRA_HOMES_ARG=""         # 꺼져 있는/대기(standby) WildFly 설치 폴더도 추가로 점검 (-E '경로1 경로2'). 실행 중 인스턴스에 더해 '디스크 기준'으로 점검함.
 ORIG_ARGS=("$@")
-while getopts "H:d:l:s:C:m:h" opt; do
+while getopts "H:d:l:s:C:m:E:h" opt; do
   case "$opt" in
     H) JBOSS_HOME_ARG="$OPTARG" ;;
     d) RECENT_DAYS="$OPTARG" ;;
@@ -51,6 +57,7 @@ while getopts "H:d:l:s:C:m:h" opt; do
     s) SERVER_LOG_PATHS="$OPTARG" ;;
     C) PRECHECK_CVE_DB="$(readlink -f "$OPTARG")"; export PRECHECK_CVE_DB ;;
     m) MAX_LOG_SCAN_MB="$OPTARG" ;;
+    E) EXTRA_HOMES_ARG="$OPTARG" ;;
     h) sed -n '2,/^# =\{10,\}$/p' "$0"; exit 0 ;;
     *) echo "알 수 없는 옵션입니다. -h 로 사용법을 확인하세요."; exit 1 ;;
   esac
@@ -113,29 +120,67 @@ detect_instances() {
 
 if [ -z "$JBOSS_HOME_ARG" ] && [ -z "${PRECHECK_PID:-}" ]; then
   INSTANCES="$(detect_instances)"
-  N_INST=0; [ -n "$INSTANCES" ] && N_INST="$(printf '%s\n' "$INSTANCES" | wc -l)"
-  if [ "$N_INST" -gt 1 ]; then
-    echo "[안내] 실행 중인 WildFly 인스턴스 ${N_INST}개를 찾았습니다. 각각 점검합니다."
+  EXTRA_HOMES="${EXTRA_HOMES_ARG:-${WILDFLY_EXTRA_HOMES:-}}"
+
+  # 점검 대상 목록 만들기: 실행 중 인스턴스(pid:<PID>) + 추가 지정 폴더(home:<경로>)
+  # (추가 폴더는 꺼져 있는/대기 인스턴스를 디스크 기준으로 점검하려는 용도)
+  TARGETS=()
+  if [ -n "$INSTANCES" ]; then
+    while read -r pid; do [ -n "$pid" ] && TARGETS+=("pid:$pid"); done <<< "$INSTANCES"
+  fi
+  for h in $EXTRA_HOMES; do
+    [ -n "$h" ] || continue
+    h="${h%/}"
+    if [ ! -f "$h/jboss-modules.jar" ]; then
+      echo "[경고] 추가 점검 폴더가 WildFly 설치 폴더가 아니거나 없습니다(건너뜀): $h  (jboss-modules.jar 가 있는 폴더를 지정하세요)"
+      continue
+    fi
+    TARGETS+=("home:$h")
+  done
+
+  N_TGT=${#TARGETS[@]}
+  if [ "$N_TGT" -gt 1 ]; then
+    echo "[안내] 점검 대상 ${N_TGT}개(실행 중 인스턴스 + 추가 지정 폴더)를 각각 점검합니다."
     i=0
-    while read -r pid; do
+    for t in "${TARGETS[@]}"; do
       i=$((i+1))
-      echo ""; echo "################ 인스턴스 ${i}/${N_INST} (PID ${pid}) ################"
       PASS=(-d "$RECENT_DAYS")
       [ -n "$LOG_PATHS" ] && PASS+=(-l "$LOG_PATHS")
       [ -n "$SERVER_LOG_PATHS" ] && PASS+=(-s "$SERVER_LOG_PATHS")
       [ "$MAX_LOG_SCAN_MB" -gt 0 ] && PASS+=(-m "$MAX_LOG_SCAN_MB")
-      PRECHECK_NO_SUDO=1 PRECHECK_PID="$pid" bash "$SELF" "${PASS[@]}" </dev/null
-    done <<< "$INSTANCES"
-    echo ""; echo "[안내] 전체 인스턴스 점검 완료. 리포트 파일 목록:"
-    ls -1t /tmp/wildfly_precheck_*_pid*.txt 2>/dev/null | head -n "$N_INST" | sed 's/^/       /'
+      case "$t" in
+        pid:*)
+          pid="${t#pid:}"
+          echo ""; echo "################ 인스턴스 ${i}/${N_TGT} (실행 중, PID ${pid}) ################"
+          PRECHECK_NO_SUDO=1 PRECHECK_PID="$pid" bash "$SELF" "${PASS[@]}" </dev/null ;;
+        home:*)
+          home="${t#home:}"
+          echo ""; echo "################ 인스턴스 ${i}/${N_TGT} (중지/대기 설치, ${home}) ################"
+          PRECHECK_NO_SUDO=1 PRECHECK_TAG="$i" bash "$SELF" -H "$home" "${PASS[@]}" </dev/null ;;
+      esac
+    done
+    echo ""; echo "[안내] 전체 점검 완료. 리포트 파일 목록:"
+    ls -1t /tmp/wildfly_precheck_*.txt 2>/dev/null | head -n "$N_TGT" | sed 's/^/       /'
     exit 0
-  elif [ "$N_INST" -eq 1 ]; then
-    PRECHECK_PID="$INSTANCES"
+  elif [ "$N_TGT" -eq 1 ]; then
+    case "${TARGETS[0]}" in
+      pid:*)  PRECHECK_PID="${TARGETS[0]#pid:}" ;;
+      home:*) JBOSS_HOME_ARG="${TARGETS[0]#home:}" ;;
+    esac
   fi
 fi
 
 TS="$(date +%Y%m%d_%H%M%S)"
-REPORT="/tmp/wildfly_precheck_$(hostname -s 2>/dev/null || echo host)_${TS}${PRECHECK_PID:+_pid$PRECHECK_PID}.txt"
+_HOST="$(hostname -s 2>/dev/null || echo host)"
+if [ -n "${PRECHECK_PID:-}" ]; then
+  REPORT="/tmp/wildfly_precheck_${_HOST}_${TS}_pid${PRECHECK_PID}.txt"
+elif [ -n "$JBOSS_HOME_ARG" ]; then
+  # -H 로 지정한(주로 꺼져 있는) 인스턴스: 폴더 이름을 파일명에 넣어 서로 겹치지 않게 함.
+  _HTAG="$(basename "$JBOSS_HOME_ARG" 2>/dev/null | tr -c 'A-Za-z0-9' '_' | sed 's/^_*//; s/_*$//')"
+  REPORT="/tmp/wildfly_precheck_${_HOST}_${TS}_home${PRECHECK_TAG:+${PRECHECK_TAG}}_${_HTAG:-x}.txt"
+else
+  REPORT="/tmp/wildfly_precheck_${_HOST}_${TS}.txt"
+fi
 WORK="$(mktemp -d /tmp/wildfly_precheck.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -367,6 +412,15 @@ log "WildFly 패치 전 보안 사전 점검  |  호스트: $(hostname)  |  일�
 
 if [ "$(id -u)" -ne 0 ]; then
   warn "root 권한이 아닙니다(sudo 없음). 로그/설정/프로세스 정보를 못 읽어 결과가 불완전할 수 있습니다."
+fi
+
+# -H 로 폴더만 지정하고 실행 중 프로세스에 연결하지 않은 경우(주로 꺼져 있는/대기 인스턴스): 디스크 기준 점검임을 명시.
+if [ -z "${PRECHECK_PID:-}" ] && [ -n "$JBOSS_HOME_ARG" ]; then
+  warn "지정 폴더(-H) 디스크 기준 점검입니다. 실행 중 프로세스에 연결하지 않았습니다(인스턴스가 꺼져 있을 수 있음)."
+  detail "→ 버전·CVE·설정 파일(standalone.xml)·파일 권한·배포 앱 등 '디스크에서 읽을 수 있는 항목'만 유효합니다."
+  detail "→ 실행 계정·실제 바인딩 IP/포트·관리 콘솔 외부 노출 여부·환경변수 치환 후 최종 설정처럼 '실행 중'이어야"
+  detail "   확인 가능한 항목은 점검되지 않으며, 그런 항목이 '양호'로 보여도 실제 안전을 보장하지 않습니다."
+  detail "→ 정확히 점검하려면 해당 인스턴스를 기동한 뒤 다시 점검하세요."
 fi
 
 # =====================================================================

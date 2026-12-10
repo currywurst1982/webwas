@@ -32,8 +32,11 @@
 #           설치폴더   = JBOSS_HOME (jboss-modules.jar 있는 곳)
 #           작업폴더   = jboss.server.base.dir (설치폴더와 다른 위치에 인스턴스를 둔 경우)
 #           설정파일명 = -c 값 (예: standalone-SERP.xml. 생략 시 standalone.xml)
+#                        설정 폴더가 표준(작업폴더/configuration)이 아니면 '전체 경로'로 지정
+#                        (그 파일의 폴더를 설정 폴더로 사용. 예: .../SERP/conf/standalone-SERP.xml)
 #         예1: -E '/opt/wildfly-standby1 /opt/wildfly-standby2'
 #         예2: -E '/opt/wildfly-26|/opt/wildfly-26/domains/SERP|standalone-SERP.xml'
+#         예3: -E '/opt/wildfly-26|/opt/wildfly-26/domains/SERP|/opt/wildfly-26/domains/SERP/conf/standalone-SERP.xml'
 #         실행 중 인스턴스(자동 탐지)에 '더해서' 각 인스턴스를 디스크 기준으로 점검합니다.
 #    -B : (단독 사용) 인스턴스 작업 폴더(jboss.server.base.dir) 직접 지정. 보통 -E 안에서 자동 전달됨.
 #    -N : (단독 사용) 설정 파일명(-c 값) 직접 지정. 예: standalone-SERP.xml
@@ -500,7 +503,12 @@ fi
 CONF_DIR="$(sysprop jboss.server.config.dir)"; [ "$MODE" = "domain" ] && CONF_DIR="$(sysprop jboss.domain.config.dir)"
 [ -n "$BASE_DIR_ARG" ] && CONF_DIR=""   # 작업 폴더를 직접 준 경우, 설정 폴더도 그 아래로 다시 계산
 CONF_DIR="${CONF_DIR:-$BASE_DIR/configuration}"
-case "$CONF_NAME" in /*) CONFIG="$CONF_NAME" ;; *) CONFIG="$CONF_DIR/$CONF_NAME" ;; esac
+# 설정 파일명을 '전체 경로'로 주면(예: 설정 폴더가 표준 configuration 이 아니라 conf 일 때)
+# 그 파일의 폴더를 설정 폴더로 사용 → mgmt-users.properties 등 설정 폴더 기준 점검도 올바른 위치를 봄.
+case "$CONF_NAME" in
+  /*) CONFIG="$CONF_NAME"; CONF_DIR="$(dirname "$CONF_NAME")" ;;
+  *)  CONFIG="$CONF_DIR/$CONF_NAME" ;;
+esac
 LOG_DIR="$(sysprop jboss.server.log.dir)"; LOG_DIR="${LOG_DIR:-$BASE_DIR/log}"
 
 # 인스턴스 구분: 기본값과 다른 서버 폴더·설정 파일만 표시 (같은 설치로 여러 인스턴스를 띄운 경우 구분용)

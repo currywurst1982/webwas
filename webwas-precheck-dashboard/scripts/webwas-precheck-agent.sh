@@ -44,9 +44,12 @@
 #                                 설정파일명=-c 값(예: standalone-SERP.xml)
 #                               예1: WILDFLY_EXTRA_HOMES="/opt/wildfly-standby1 /opt/wildfly-standby2"
 #                               예2: WILDFLY_EXTRA_HOMES="/opt/wildfly-26|/opt/wildfly-26/domains/SERP|standalone-SERP.xml")
+#    WILDFLY_WEBROOTS=         (실제 서비스되는 웹 폴더를 웹쉘 추가 점검. 공백으로 여러 개.
+#                               배포 폴더가 비표준 위치라 자동 탐지가 안 될 때. 파일 기반이라 인스턴스 꺼져 있어도 동작.
+#                               예: WILDFLY_WEBROOTS="/WAS_DATA/webRoot/serpcshome /PRJ/PORTAL/serphome/src/scms")
 # =====================================================================
 
-AGENT_VERSION="2.9.2"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고) / 2.9.0: 꺼져 있는/대기 WildFly 인스턴스 추가 점검(WILDFLY_EXTRA_HOMES, -E) / 2.9.1: EXTRA_HOMES 지정 시 wildfly 자동 포함 + 작업폴더·설정파일명 지정(설치폴더|작업폴더|설정파일명) / 2.9.2: 설정파일명을 전체경로로 주면 그 폴더를 설정 폴더로 사용(표준 configuration 이 아니라 conf 등일 때)
+AGENT_VERSION="2.9.3"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고) / 2.9.0: 꺼져 있는/대기 WildFly 인스턴스 추가 점검(WILDFLY_EXTRA_HOMES, -E) / 2.9.1: EXTRA_HOMES 지정 시 wildfly 자동 포함 + 작업폴더·설정파일명 지정(설치폴더|작업폴더|설정파일명) / 2.9.2: 설정파일명을 전체경로로 주면 그 폴더를 설정 폴더로 사용(표준 configuration 이 아니라 conf 등일 때) / 2.9.3: 실제 서비스되는 웹 폴더 웹쉘 추가 점검(WILDFLY_WEBROOTS, -W)
 CONF="${WEBWAS_PRECHECK_AGENT_CONF:-/etc/webwas-precheck-agent.conf}"
 BASE_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 ALL_PRODUCTS="apache wildfly tomcat nginx"   # 순서 고정 (스크립트 SHA-256 계산 순서 = 대시보드 Product 순서와 같음)
@@ -260,6 +263,8 @@ do_run() {
     [ -n "$slp" ] && args+=(-s "$slp")
     # 꺼져 있는/대기(standby) WildFly 인스턴스도 추가로 점검 (설치 폴더 목록을 설정 파일에서 지정)
     [ "$p" = wildfly ] && [ -n "${WILDFLY_EXTRA_HOMES:-}" ] && args+=(-E "$WILDFLY_EXTRA_HOMES")
+    # 실제 서비스되는 웹 폴더(비표준 배포 위치)를 웹쉘 추가 점검 (파일 기반, 인스턴스 꺼져 있어도 동작)
+    [ "$p" = wildfly ] && [ -n "${WILDFLY_WEBROOTS:-}" ] && args+=(-W "$WILDFLY_WEBROOTS")
     cve="$(fetch_cve "$p")"
     log "점검 시작: $script ${args[*]}${cve:+ (CVE 목록: $cve)}"
     # 점검을 백그라운드 자식으로 돌리고 그 PID 를 기록 → keepalive 가 '점검 중단' 지시를 받으면 이 PID 트리를 죽일 수 있음.

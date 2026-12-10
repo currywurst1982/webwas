@@ -40,6 +40,9 @@
 #         실행 중 인스턴스(자동 탐지)에 '더해서' 각 인스턴스를 디스크 기준으로 점검합니다.
 #    -B : (단독 사용) 인스턴스 작업 폴더(jboss.server.base.dir) 직접 지정. 보통 -E 안에서 자동 전달됨.
 #    -N : (단독 사용) 설정 파일명(-c 값) 직접 지정. 예: standalone-SERP.xml
+#    -W : 추가로 웹쉘 점검할 '실제 서비스되는' 웹 폴더(공백으로 여러 개, 작은따옴표로 감쌀 것)
+#         배포 폴더가 비표준 위치라 자동 탐지가 안 될 때. 파일 기반이라 인스턴스가 꺼져 있어도 동작.
+#         예: -W '/WAS_DATA/webRoot/serpcshome /PRJ/PORTAL/serphome/src/scms'
 #         주의: 꺼진 인스턴스는 실행 계정·바인딩 포트·관리 콘솔 노출처럼 '실행 중'이어야
 #               확인되는 항목은 점검되지 않습니다(그 항목의 '양호'는 실제 안전을 보장하지 않음).
 #    -d : "최근 변경 파일" 점검 기간(일). 기본 30
@@ -60,8 +63,9 @@ MAX_LOG_SCAN_MB=0          # 로그 1개당 최대 스캔 크기(MB). 0 = 무제
 EXTRA_HOMES_ARG=""         # 꺼져 있는/대기(standby) WildFly 설치 폴더도 추가로 점검 (-E '경로1 경로2'). 실행 중 인스턴스에 더해 '디스크 기준'으로 점검함.
 BASE_DIR_ARG=""            # -B : 인스턴스 작업 폴더(jboss.server.base.dir) 직접 지정. 꺼진 인스턴스가 설치 폴더와 다른 base dir 를 쓸 때.
 CONF_NAME_ARG=""           # -N : 설정 파일명(-c 값) 직접 지정. 예: standalone-SERP.xml (기본 standalone.xml 이 아닐 때)
+WEBROOTS_ARG=""            # -W : 추가로 웹쉘 점검할 '실제 서비스되는' 웹 폴더 목록(공백 구분). 배포 폴더가 비표준 위치라 자동 탐지가 안 될 때.
 ORIG_ARGS=("$@")
-while getopts "H:d:l:s:C:m:E:B:N:h" opt; do
+while getopts "H:d:l:s:C:m:E:B:N:W:h" opt; do
   case "$opt" in
     H) JBOSS_HOME_ARG="$OPTARG" ;;
     d) RECENT_DAYS="$OPTARG" ;;
@@ -72,6 +76,7 @@ while getopts "H:d:l:s:C:m:E:B:N:h" opt; do
     E) EXTRA_HOMES_ARG="$OPTARG" ;;
     B) BASE_DIR_ARG="$OPTARG" ;;
     N) CONF_NAME_ARG="$OPTARG" ;;
+    W) WEBROOTS_ARG="$OPTARG" ;;
     h) sed -n '2,/^# =\{10,\}$/p' "$0"; exit 0 ;;
     *) echo "알 수 없는 옵션입니다. -h 로 사용법을 확인하세요."; exit 1 ;;
   esac
@@ -169,6 +174,7 @@ if [ -z "$JBOSS_HOME_ARG" ] && [ -z "${PRECHECK_PID:-}" ]; then
       [ -n "$LOG_PATHS" ] && PASS+=(-l "$LOG_PATHS")
       [ -n "$SERVER_LOG_PATHS" ] && PASS+=(-s "$SERVER_LOG_PATHS")
       [ "$MAX_LOG_SCAN_MB" -gt 0 ] && PASS+=(-m "$MAX_LOG_SCAN_MB")
+      [ -n "$WEBROOTS_ARG" ] && PASS+=(-W "$WEBROOTS_ARG")
       case "$t" in
         pid:*)
           pid="${t#pid:}"
@@ -1265,6 +1271,38 @@ for n in z.namelist():
     head -n 20 "$WORK/recent.txt" | while read -r f; do detail "$(ls -l --time-style=+%F_%T "$f" 2>/dev/null)"; done
   else
     ok "최근 ${RECENT_DAYS}일 내 변경된 배포 파일 없음"
+  fi
+fi
+
+# 4-2b 추가 지정 웹 폴더(실제 서비스되는 JSP 경로)의 웹쉘 점검 — WILDFLY_WEBROOTS / -W
+#   배포 폴더가 비표준 위치(예: /WAS_DATA/webRoot/... )라 자동 탐지가 안 될 때, 서비스되는 폴더를 직접 지정.
+#   파일 기반이라 인스턴스가 꺼져 있어도 동작. deployments 자동 탐지와 독립적으로 수행.
+if [ -n "$WEBROOTS_ARG" ]; then
+  WS_PAT_WR='Runtime\.getRuntime\(\)\.exec|new[[:space:]]+ProcessBuilder|ScriptEngineManager|defineClass[[:space:]]*\(|ProcessImpl|getRuntime\(\)\.exec'
+  : > "$WORK/wr_jsp.txt"; : > "$WORK/wr_ws.txt"; WR_MISSING=""
+  for wr in $WEBROOTS_ARG; do
+    wr="${wr%/}"
+    if [ ! -d "$wr" ]; then WR_MISSING="$WR_MISSING $wr"; continue; fi
+    find "$wr" -type f \( -iname '*.jsp' -o -iname '*.jspx' -o -iname '*.jspf' \) 2>/dev/null >> "$WORK/wr_jsp.txt"
+  done
+  [ -n "$WR_MISSING" ] && warn "추가 지정 웹 폴더가 없습니다(건너뜀):$WR_MISSING  (실제 서비스되는 폴더 경로 확인)"
+  WR_JSPN=0; [ -s "$WORK/wr_jsp.txt" ] && WR_JSPN=$(wc -l < "$WORK/wr_jsp.txt")
+  info "추가 지정 웹 폴더 웹쉘 점검(JSP ${WR_JSPN}개): $WEBROOTS_ARG"
+  [ -s "$WORK/wr_jsp.txt" ] && tr '\n' '\0' < "$WORK/wr_jsp.txt" | xargs -0 -r grep -lE "$WS_PAT_WR" 2>/dev/null >> "$WORK/wr_ws.txt"
+  if [ -s "$WORK/wr_ws.txt" ]; then
+    risk "추가 지정 웹 폴더에서 웹쉘 의심 코드 패턴 JSP $(wc -l < "$WORK/wr_ws.txt")개 (오탐 가능, 내용 확인 필수)"
+    head -n 20 "$WORK/wr_ws.txt" | show
+  elif [ "$WR_JSPN" -gt 0 ]; then
+    ok "추가 지정 웹 폴더에 웹쉘 의심 코드 패턴 JSP 없음 (패턴 우회형·컴파일된 클래스형 웹쉘은 탐지 못함 → 전용 도구 병행 권장)"
+  fi
+  # 최근 변경된 JSP (공격자 웹쉘은 보통 정상 앱보다 날짜가 최신)
+  : > "$WORK/wr_recent.txt"
+  if [ "$RECENT_DAYS" -gt 0 ] && [ -s "$WORK/wr_jsp.txt" ]; then
+    while read -r f; do find "$f" -maxdepth 0 -mtime "-$RECENT_DAYS" 2>/dev/null; done < "$WORK/wr_jsp.txt" >> "$WORK/wr_recent.txt"
+  fi
+  if [ -s "$WORK/wr_recent.txt" ]; then
+    warn "추가 지정 웹 폴더에 최근 ${RECENT_DAYS}일 내 변경된 JSP $(wc -l < "$WORK/wr_recent.txt")개 → 정상 배포 이력과 대조(정상 배포가 아니면 웹쉘 의심)"
+    head -n 20 "$WORK/wr_recent.txt" | while read -r f; do detail "$(ls -l --time-style=+%F_%T "$f" 2>/dev/null)"; done
   fi
 fi
 

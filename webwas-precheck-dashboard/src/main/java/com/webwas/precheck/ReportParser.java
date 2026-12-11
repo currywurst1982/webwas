@@ -27,7 +27,8 @@ public final class ReportParser {
     private static final Pattern FILE_NAME = Pattern.compile(
             // 에이전트 이름에 밑줄(_) 허용. 구분자는 '__' 이고 이름에는 '__' 가 올 수 없으므로, 첫 '__' 에서 멈추도록 비탐욕(+?)
             // 끝에 _home... (꺼져 있는/대기 WildFly 를 -H 로 디스크 점검한 리포트, pid 대신 설치 폴더 이름 태그) 가 올 수 있음.
-            "^(?:agent-([A-Za-z0-9._-]+?)__)?(apache|wildfly|tomcat|nginx|jboss6)_precheck_(.+)_(\\d{8})_(\\d{6})(?:_pid(\\d+))?(?:_home[0-9A-Za-z_]*)?\\.txt$");
+            // 끝에 선택적 꼬리: _pid<PID>, 그리고/또는 _home... · _<인스턴스태그>(꺼진 인스턴스·여러 인스턴스 구분).
+            "^(?:agent-([A-Za-z0-9._-]+?)__)?(apache|wildfly|tomcat|nginx|jboss6)_precheck_(.+)_(\\d{8})_(\\d{6})(?:_pid(\\d+))?(?:_[0-9A-Za-z][0-9A-Za-z_]*)?\\.txt$");
     private static final Pattern SECTION = Pattern.compile("^ \\[(\\d)\\] ");
     private static final Pattern FINDING = Pattern.compile("^\\[(위험|주의|양호|정보)\\] (.*)$");
     private static final Pattern NOT_APPLICABLE = Pattern.compile("^\\[미해당\\] (CVE-\\d+-\\d+) \\((\\w+)\\) - 필요 모듈\\((.*)\\) 미사용");

@@ -215,6 +215,28 @@ class ReportParserTest {
     }
 
     @Test
+    void jboss6InstanceTaggedFilenamesParse() {
+        // 비표준 domains/ 레이아웃에서 인스턴스별 리포트는 파일명 끝에 인스턴스 태그가 붙는다.
+        // 꺼진 인스턴스(_home<설치태그>_<인스턴스태그>)와 실행 인스턴스(_pid<PID>_<인스턴스태그>) 모두 파싱돼야 한다.
+        String head = "JBoss AS 6 패치 전 보안 사전 점검  |  호스트: was07  |  일시: 2026-12-11 09:00:00\n"
+                + " [1] 버전 / 설치 / 실행 상태\n[정보] 설치 폴더: /opt/jboss-6.0.0.M1\n";
+        Report stopped = ReportParser.parse(
+                "agent-web01__jboss6_precheck_was07_20261211_090000_home_jboss_6_0_0_M1_srnd_proj10.txt",
+                head + "[정보] 프로파일: srnd_proj10\n");
+        assertEquals(Product.JBOSS6, stopped.product);
+        assertEquals("web01", stopped.source);
+        assertEquals("was07", stopped.host);
+        assertNull(stopped.pid);
+        Report running = ReportParser.parse(
+                "jboss6_precheck_was07_20261211_090000_pid1234_srnd_proj11.txt",
+                head + "[정보] 프로파일: srnd_proj11\n");
+        assertEquals(Product.JBOSS6, running.product);
+        assertEquals("1234", running.pid);
+        // 같은 호스트의 서로 다른 인스턴스는 서로 다른 instanceKey 를 가져 덮어쓰지 않아야 한다.
+        assertFalse(stopped.instanceKey().equals(running.instanceKey()));
+    }
+
+    @Test
     void missingSummaryIsDataQualityWarning() {
         String text = "WildFly 패치 전 보안 사전 점검  |  호스트: h  |  일시: 2026-10-16 09:00:00\n"
                 + " [1] 버전 및 설치 방식 확인\n"

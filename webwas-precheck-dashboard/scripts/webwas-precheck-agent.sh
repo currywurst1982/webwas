@@ -51,14 +51,19 @@
 #    JBOSS6_HOME=              (구형 JBoss AS 6 설치 폴더(JBOSS_HOME, run.jar 가 있는 곳). jboss6_precheck.sh -H 값.
 #                               지정하면 실행 중 JBoss 6 이 없어도(꺼져 있어도) jboss6 점검이 자동 포함됨.
 #                               예: JBOSS6_HOME="/opt/jboss-6.0.0.M1")
-#    JBOSS6_PROFILE=           (점검할 서버 프로파일. jboss6_precheck.sh -P 값. 기본값은 default.
-#                               예: JBOSS6_PROFILE="production")
+#    JBOSS6_PROFILE=           (점검할 서버 구성(인스턴스). jboss6_precheck.sh -P 값.
+#                               - 비워 두면: server/ 와 domains/ 아래 인스턴스를 자동 발견해 모두 점검(권장).
+#                               - 이름: 표준 server/<이름>, 없으면 커스텀 domains/<이름> 에서 찾음.
+#                               - 전체 경로: 비표준 위치의 인스턴스 폴더를 직접 지정.
+#                               - 공백으로 여러 개 지정 가능.
+#                               예: JBOSS6_PROFILE="srnd_proj10 srnd_proj11"
+#                               예: JBOSS6_PROFILE="/opt/jboss-6.0.0.M1/domains/srnd_proj10")
 #    JBOSS6_LOG_PATHS=         (jboss6_precheck.sh -l 값, 접근 로그 경로를 직접 지정할 때(예: 앞단 Apache 로그))
 #    JBOSS6_SERVER_LOG_PATHS=  (jboss6_precheck.sh -s 값, server.log 가 표준 위치가 아닐 때)
 #    JBOSS6_WEBROOTS=          (실제 서비스되는 웹 폴더를 웹쉘 추가 점검. 공백으로 여러 개.)
 # =====================================================================
 
-AGENT_VERSION="2.10.1"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고) / 2.9.0: 꺼져 있는/대기 WildFly 인스턴스 추가 점검(WILDFLY_EXTRA_HOMES, -E) / 2.9.1: EXTRA_HOMES 지정 시 wildfly 자동 포함 + 작업폴더·설정파일명 지정(설치폴더|작업폴더|설정파일명) / 2.9.2: 설정파일명을 전체경로로 주면 그 폴더를 설정 폴더로 사용(표준 configuration 이 아니라 conf 등일 때) / 2.9.3: 실제 서비스되는 웹 폴더 웹쉘 추가 점검(WILDFLY_WEBROOTS, -W) / 2.10.0: 구형 JBoss AS 6(jboss6) 점검 추가 — 자동 탐지(org.jboss.Main/run.jar) + 꺼진 인스턴스 JBOSS6_HOME 지정 / 2.10.1: 점검 스크립트 일부가 없어도 die 하지 않고 건너뜀(부분 업데이트 시 오프라인 방지) + 업데이트 받을 목록을 ALL_PRODUCTS 에서 자동 생성
+AGENT_VERSION="2.10.2"   # 2.4.0: 원격 스크립트 업데이트 / 2.5.0: RECENT_DAYS·RUN_TIMEOUT 원격 지정 / 2.6.0: keepalive 고아 방지 / 2.6.1: 리포트 보냈으면 '성공' 표시 / 2.7.0: [점검 중단] 버튼(abort) / 2.8.0: 로그 최대 스캔 크기(-m, MAX_LOG_SCAN_MB) — 거대 로그는 끝부분만 점검(경고) / 2.9.0: 꺼져 있는/대기 WildFly 인스턴스 추가 점검(WILDFLY_EXTRA_HOMES, -E) / 2.9.1: EXTRA_HOMES 지정 시 wildfly 자동 포함 + 작업폴더·설정파일명 지정(설치폴더|작업폴더|설정파일명) / 2.9.2: 설정파일명을 전체경로로 주면 그 폴더를 설정 폴더로 사용(표준 configuration 이 아니라 conf 등일 때) / 2.9.3: 실제 서비스되는 웹 폴더 웹쉘 추가 점검(WILDFLY_WEBROOTS, -W) / 2.10.0: 구형 JBoss AS 6(jboss6) 점검 추가 — 자동 탐지(org.jboss.Main/run.jar) + 꺼진 인스턴스 JBOSS6_HOME 지정 / 2.10.1: 점검 스크립트 일부가 없어도 die 하지 않고 건너뜀(부분 업데이트 시 오프라인 방지) + 업데이트 받을 목록을 ALL_PRODUCTS 에서 자동 생성 / 2.10.2: jboss6 비표준 레이아웃(domains/&lt;프로젝트>) + 다중 인스턴스 자동 탐지·인스턴스별 리포트
 CONF="${WEBWAS_PRECHECK_AGENT_CONF:-/etc/webwas-precheck-agent.conf}"
 BASE_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 ALL_PRODUCTS="apache wildfly tomcat nginx jboss6"   # 순서 고정 (스크립트 SHA-256 계산 순서 = 대시보드 Product 순서와 같음). jboss6 은 반드시 맨 끝.

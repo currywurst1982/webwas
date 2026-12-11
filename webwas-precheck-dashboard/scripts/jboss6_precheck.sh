@@ -24,7 +24,11 @@
 #  사용법:  ./jboss6_precheck.sh            ← 옵션 없이 실행 (실행 중인 JBoss 6 자동 탐지)
 #  선택 옵션: [-H JBoss설치폴더] [-P 프로파일] [-d 일수] [-l '로그경로'] [-s '서버로그경로'] [-W '웹폴더'] [-m MB]
 #    -H : JBoss AS 6 설치 폴더(JBOSS_HOME, bin/run.jar 가 있는 곳) 직접 지정 (꺼져 있어 자동 탐지가 안 될 때)
-#    -P : 서버 프로파일 이름 (server/<프로파일>). 기본값 default. 예: production, all
+#    -P : 점검할 서버 구성(인스턴스). 다음을 모두 허용(공백으로 여러 개 지정 가능):
+#          · 이름        → 표준 $JBOSS_HOME/server/<이름>, 없으면 커스텀 $JBOSS_HOME/domains/<이름>
+#          · 전체 경로   → 그 폴더를 인스턴스로 사용 (비표준 위치. 예: /opt/jboss-6.0.0.M1/domains/srnd_proj10)
+#         생략하면 자동 발견: server/ 와 domains/ 아래에서 conf 또는 deploy 를 가진 모든 인스턴스를 각각 점검.
+#         예: -P 'srnd_proj10 srnd_proj11'   또는   -P '/opt/jboss-6.0.0.M1/domains/srnd_proj10'
 #    -d : "최근 변경 파일" 점검 기간(일). 기본 30
 #    -l : 접근 로그 경로 직접 지정 (와일드카드 가능, 작은따옴표로 감쌀 것. 예: 앞단 Apache 로그)
 #    -s : 서버 로그(server.log) 경로 추가 지정 (자동 탐색에 더해서 읽음)
@@ -107,6 +111,33 @@ detect_jboss6() {
   done
 }
 
+# -P 한 항목을 '서버 구성(인스턴스) 폴더의 절대경로'로 해석.
+#   - 절대경로(/...)면 그대로 사용
+#   - 이름이면 표준 $JBOSS_HOME/server/<이름> → 커스텀 $JBOSS_HOME/domains/<이름> 순으로 찾음
+#   - 둘 다 없으면 표준 경로를 돌려줌(이후 '없음' 경고)
+resolve_profile_dir() {
+  local e="$1"
+  case "$e" in
+    /*) printf '%s\n' "${e%/}"; return ;;
+  esac
+  if [ -d "$JBOSS_HOME/server/$e" ]; then printf '%s\n' "$JBOSS_HOME/server/$e"
+  elif [ -d "$JBOSS_HOME/domains/$e" ]; then printf '%s\n' "$JBOSS_HOME/domains/$e"
+  else printf '%s\n' "$JBOSS_HOME/server/$e"; fi
+}
+
+# 지정이 없을 때 서버 구성(인스턴스) 폴더 자동 발견.
+#   conf/ 또는 deploy/ 를 가진 하위 폴더를 인스턴스로 본다. 표준(server/)·커스텀(domains/) 둘 다 훑는다.
+discover_profiles() {
+  local base d
+  for base in "$JBOSS_HOME/server" "$JBOSS_HOME/domains"; do
+    [ -d "$base" ] || continue
+    for d in "$base"/*/; do
+      [ -d "$d" ] || continue
+      if [ -d "${d}conf" ] || [ -d "${d}deploy" ]; then printf '%s\n' "${d%/}"; fi
+    done
+  done
+}
+
 PRECHECK_PID=""
 RUNNING=0
 if [ -z "$JBOSS_HOME_ARG" ]; then
@@ -138,19 +169,57 @@ if [ -n "$PRECHECK_PID" ]; then
   [ -n "$PF" ] && [ -z "$PROFILE_ARG" ] && PROFILE_ARG="$PF"
   # 바인딩 주소: -b <addr>
   BIND_ADDR="$(printf '%s' "$CMDLINE" | grep -oE -- '(^| )-b +[^ ]+' | head -n1 | awk '{print $2}')"
+  # 서버 구성 폴더(비표준 base dir 대응): jboss.server.home.dir 가 가장 정확, 없으면 base.dir + 이름
+  SHOME="$(printf '%s' "$CMDLINE" | grep -oE -- '-Djboss\.server\.home\.dir=[^ ]+' | head -n1 | cut -d= -f2-)"
+  SBASE="$(printf '%s' "$CMDLINE" | grep -oE -- '-Djboss\.server\.base\.dir=[^ ]+' | head -n1 | cut -d= -f2-)"
 fi
 
 JBOSS_HOME="${JBOSS_HOME_ARG%/}"
-PROFILE="${PROFILE_ARG:-default}"
+
+# --- 점검할 서버 구성(인스턴스) 폴더 결정 --------------------------------
+# 우선순위: -P 지정 > 실행 중 프로세스에서 읽은 경로 > 자동 발견(server/*, domains/*) > 표준 server/default
+TARGETS=()
+if [ -n "$PROFILE_ARG" ]; then
+  for _e in $PROFILE_ARG; do TARGETS+=("$(resolve_profile_dir "$_e")"); done
+elif [ -n "${SHOME:-}" ]; then
+  TARGETS+=("${SHOME%/}")
+elif [ -n "${SBASE:-}" ] && [ -n "${PF:-}" ]; then
+  TARGETS+=("${SBASE%/}/$PF")
+elif [ -n "$JBOSS_HOME" ]; then
+  while IFS= read -r _d; do TARGETS+=("$_d"); done < <(discover_profiles)
+  [ ${#TARGETS[@]} -eq 0 ] && TARGETS+=("$JBOSS_HOME/server/default")
+fi
+
+# 인스턴스가 여러 개면 각각 따로 점검(리포트도 각각). 자신을 1개씩 재실행.
+if [ "${#TARGETS[@]}" -gt 1 ] && [ -z "${PRECHECK_ONE:-}" ]; then
+  echo "[안내] 점검할 JBoss AS 6 인스턴스 ${#TARGETS[@]}개 발견 → 각각 점검합니다:"
+  for _t in "${TARGETS[@]}"; do echo "    - $_t"; done
+  _rc=0
+  for _t in "${TARGETS[@]}"; do
+    PASS=(-H "$JBOSS_HOME" -P "$_t" -d "$RECENT_DAYS")
+    [ -n "$LOG_PATHS" ]        && PASS+=(-l "$LOG_PATHS")
+    [ -n "$SERVER_LOG_PATHS" ] && PASS+=(-s "$SERVER_LOG_PATHS")
+    [ -n "$WEBROOTS_ARG" ]     && PASS+=(-W "$WEBROOTS_ARG")
+    [ "$MAX_LOG_SCAN_MB" -gt 0 ] 2>/dev/null && PASS+=(-m "$MAX_LOG_SCAN_MB")
+    PRECHECK_ONE=1 PRECHECK_NO_SUDO=1 bash "$SELF" "${PASS[@]}" || _rc=$?
+  done
+  exit "$_rc"
+fi
+
+# 단일 인스턴스
+CONFIG_DIR="${TARGETS[0]:-$JBOSS_HOME/server/default}"
+PROFILE="$(basename "$CONFIG_DIR")"
 
 # --- 리포트 파일 ----------------------------------------------------------
 TS="$(date +%Y%m%d_%H%M%S)"
 _HOST="$(hostname -s 2>/dev/null || echo host)"
+# 인스턴스(프로파일) 태그 — 같은 서버의 여러 인스턴스 리포트가 서로 덮어쓰지 않도록
+_PTAG="$(printf '%s' "$PROFILE" | tr -c 'A-Za-z0-9' '_' | sed 's/^_*//; s/_*$//')"
 if [ -n "$PRECHECK_PID" ]; then
-  REPORT="/tmp/jboss6_precheck_${_HOST}_${TS}_pid${PRECHECK_PID}.txt"
+  REPORT="/tmp/jboss6_precheck_${_HOST}_${TS}_pid${PRECHECK_PID}_${_PTAG:-x}.txt"
 elif [ -n "$JBOSS_HOME" ]; then
   _HTAG="$(basename "$JBOSS_HOME" 2>/dev/null | tr -c 'A-Za-z0-9' '_' | sed 's/^_*//; s/_*$//')"
-  REPORT="/tmp/jboss6_precheck_${_HOST}_${TS}_home_${_HTAG:-x}.txt"
+  REPORT="/tmp/jboss6_precheck_${_HOST}_${TS}_home_${_HTAG:-x}_${_PTAG:-x}.txt"
 else
   REPORT="/tmp/jboss6_precheck_${_HOST}_${TS}.txt"
 fi
@@ -187,7 +256,7 @@ fi
 # 설치 폴더 확인 (JBoss AS 6 = bin/run.jar)
 if [ -z "$JBOSS_HOME" ] || { [ ! -f "$JBOSS_HOME/bin/run.jar" ] && [ ! -f "$JBOSS_HOME/bin/run.sh" ]; }; then
   risk "JBoss 설치 폴더를 찾지 못했습니다(bin/run.jar / bin/run.sh 없음). 점검을 진행할 수 없습니다."
-  detail "→ 실행 중이면 자동 탐지됩니다. 꺼져 있으면 -H 로 설치 폴더를 지정하세요. 예: sudo bash $0 -H /opt/jboss-6.0.0.M1 -P default"
+  detail "→ 실행 중이면 자동 탐지됩니다. 꺼져 있으면 -H 로 설치 폴더를 지정하세요. 예: sudo bash $0 -H /opt/jboss-6.0.0.M1"
   section "점검 요약"
   log "  [위험] ${CNT_RISK}건   [주의] ${CNT_WARN}건   [양호] ${CNT_OK}건   [정보] ${CNT_INFO}건"
   log ""
@@ -195,7 +264,7 @@ if [ -z "$JBOSS_HOME" ] || { [ ! -f "$JBOSS_HOME/bin/run.jar" ] && [ ! -f "$JBOS
   exit 1
 fi
 
-PROFILE_DIR="$JBOSS_HOME/server/$PROFILE"
+PROFILE_DIR="$CONFIG_DIR"
 CONF_DIR="$PROFILE_DIR/conf"
 DEPLOY_DIR="$PROFILE_DIR/deploy"
 LOG_DIR="$PROFILE_DIR/log"
@@ -205,10 +274,17 @@ section "[1] 버전 / 설치 / 실행 상태"
 # =====================================================================
 info "설치 폴더: $JBOSS_HOME"
 info "프로파일: $PROFILE"
+info "인스턴스 폴더: $PROFILE_DIR"
 if [ ! -d "$PROFILE_DIR" ]; then
-  warn "프로파일 폴더가 없습니다: $PROFILE_DIR → -P 로 올바른 프로파일 이름을 지정하세요(server/ 아래 폴더 이름)."
-  _avail="$(find "$JBOSS_HOME/server" -maxdepth 1 -mindepth 1 -type d -printf '%f ' 2>/dev/null)"
-  [ -n "$_avail" ] && detail "→ 존재하는 프로파일: $_avail"
+  warn "인스턴스(서버 구성) 폴더가 없습니다: $PROFILE_DIR"
+  # 표준 server/ 와 커스텀 domains/ 아래의 실제 인스턴스 후보를 안내
+  _avail="$(discover_profiles | sed "s#^$JBOSS_HOME/##" | tr '\n' ' ')"
+  if [ -n "$_avail" ]; then
+    detail "→ 이 설치에 존재하는 인스턴스: $_avail"
+    detail "→ JBOSS6_PROFILE 에 위 이름(또는 전체 경로)을 지정하거나, 비워 두면 자동으로 모두 점검합니다."
+  else
+    detail "→ server/ · domains/ 아래에서 conf 또는 deploy 폴더를 가진 인스턴스를 찾지 못했습니다. 경로를 확인하세요."
+  fi
 fi
 
 # 버전 추출 (run.jar MANIFEST → jar-versions.xml → 폴더 이름 순)

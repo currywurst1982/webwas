@@ -912,23 +912,47 @@ else
   zg '(\.%2e|%2e\.|%2e%2e|%252e|\.\./|\.\.%2f)' > "$WORK/trav.txt"
   T_ALL=$(wc -l < "$WORK/trav.txt")
   T_200=$(grep -cE '" 200 ' "$WORK/trav.txt")
+  T_4XX=$(grep -cE '" 4[0-9][0-9] ' "$WORK/trav.txt")
+  T_IPS=$(awk '{print $1}' "$WORK/trav.txt" | sort -u | wc -l)
   if [ "$T_200" -gt 0 ]; then
     risk "경로 탐색 시도 중 200(성공) 응답 ${T_200}건 → 침해 가능성. 즉시 상세 분석 필요"
-    grep -E '" 200 ' "$WORK/trav.txt" | head -n 5 | show
+    detail "[무엇] '../' 등으로 웹 폴더 밖 파일(/etc/passwd·설정·소스)을 읽으려는 시도. 200 = 서버가 내용을 돌려줬다는 뜻 → 실제 유출 가능성."
+    detail "[집계] 전체 ${T_ALL}건 · 성공(200) ${T_200}건 · 차단/없음(4xx) ${T_4XX}건 · 서로 다른 출발지 IP ${T_IPS}개"
+    detail "[성공(200) 요청 — 즉시 확인 대상, 최대 10건]"
+    grep -E '" 200 ' "$WORK/trav.txt" | head -n 10 | show
   elif [ "$T_ALL" -gt 0 ]; then
     warn "경로 탐색 시도 ${T_ALL}건 (성공 응답 없음) → 스캔 대상이 되고 있음"
+    detail "[무엇] '../' 등으로 상위 폴더 접근을 시도했으나 200 응답이 없어(4xx 등) 차단/실패로 보임. 패치(CVE-2021-41773/42013)·차단 상태 점검 권장."
+    detail "[집계] 전체 ${T_ALL}건 · 차단/없음(4xx) ${T_4XX}건 · 서로 다른 출발지 IP ${T_IPS}개"
+    detail "[시도 요청 예시 — 최대 10건]"
+    head -n 10 "$WORK/trav.txt" | show
   else
     ok "경로 탐색 시도 흔적 없음"
   fi
 
   # 웹쉘/명령실행 의심 요청
   zg '(cmd=|exec=|shell=|passthru|system\(|base64_decode|/bin/(ba)?sh|wget(%20|\+)|curl(%20|\+)|whoami|/etc/passwd|uname(%20|\+)-a)' > "$WORK/shell.txt"
+  S_ALL=$(wc -l < "$WORK/shell.txt")
   S_200=$(grep -cE '" 200 ' "$WORK/shell.txt")
+  S_4XX=$(grep -cE '" 4[0-9][0-9] ' "$WORK/shell.txt")
+  S_IPS=$(awk '{print $1}' "$WORK/shell.txt" | sort -u | wc -l)
+  # 어떤 공격 키워드가 몇 번 나왔는지(공격 성격 파악) — 이미 걸러진 파일만 보므로 추가 로그 스캔 없음
+  grep -oiE '(cmd=|exec=|shell=|passthru|system\(|base64_decode|/bin/(ba)?sh|wget(%20|\+)|curl(%20|\+)|whoami|/etc/passwd|uname(%20|\+)-a)' "$WORK/shell.txt" \
+    | tr 'A-Z' 'a-z' | sort | uniq -c | sort -rn | head -n 8 | awk '{printf "%s×%s  ", $2, $1}' > "$WORK/shell_kw.txt"
   if [ "$S_200" -gt 0 ]; then
     risk "명령실행/웹쉘 의심 요청 중 200 응답 ${S_200}건"
-    grep -E '" 200 ' "$WORK/shell.txt" | head -n 5 | show
-  elif [ -s "$WORK/shell.txt" ]; then
-    warn "명령실행/웹쉘 의심 요청 $(wc -l < "$WORK/shell.txt")건 (성공 응답 없음)"
+    detail "[무엇] 웹쉘·명령주입으로 서버에서 OS 명령을 실행하려는 요청(cmd=·system(·wget 등). 200 = 명령 결과가 반환됐을 수 있음 → 가장 위험."
+    detail "[집계] 전체 ${S_ALL}건 · 성공(200) ${S_200}건 · 4xx ${S_4XX}건 · 서로 다른 출발지 IP ${S_IPS}개"
+    [ -s "$WORK/shell_kw.txt" ] && detail "[탐지된 키워드] $(cat "$WORK/shell_kw.txt")"
+    detail "[성공(200) 요청 — 즉시 확인 대상, 최대 10건]"
+    grep -E '" 200 ' "$WORK/shell.txt" | head -n 10 | show
+  elif [ "$S_ALL" -gt 0 ]; then
+    warn "명령실행/웹쉘 의심 요청 ${S_ALL}건 (성공 응답 없음)"
+    detail "[무엇] 웹쉘·명령주입 시도이나 200 응답이 없어 차단/실패로 보임. 웹쉘 파일 점검([4] 하단)·차단 병행 권장."
+    detail "[집계] 전체 ${S_ALL}건 · 4xx ${S_4XX}건 · 서로 다른 출발지 IP ${S_IPS}개"
+    [ -s "$WORK/shell_kw.txt" ] && detail "[탐지된 키워드] $(cat "$WORK/shell_kw.txt")"
+    detail "[시도 요청 예시 — 최대 10건]"
+    head -n 10 "$WORK/shell.txt" | show
   else
     ok "명령실행/웹쉘 의심 요청 흔적 없음"
   fi

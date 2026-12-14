@@ -194,4 +194,39 @@ class ApacheReportParserTest {
     void jsonEscapesHtml() {
         assertEquals("\"\\u003cscript\\u003e\\\"\"", Json.write("<script>\""));
     }
+
+    /** [4] 침해 흔적: 경로 탐색/웹쉘 항목에 추가한 상세줄(집계·샘플 요청)이
+     *  해당 finding 의 details 로 묶여 대시보드에 표시되는지 확인. */
+    @Test
+    void intrusionFindingsCarryDetailLines() throws Exception {
+        String body = String.join("\n",
+            "Apache 패치 전 보안 사전 점검  |  호스트: web01  |  일시: 2026-12-14 09:00:00",
+            " [4] 침해 흔적 점검 (접근 로그, 웹쉘 의심 파일, 의심 프로세스/연결/크론)",
+            "[위험] 경로 탐색 시도 중 200(성공) 응답 1건 → 침해 가능성. 즉시 상세 분석 필요",
+            "        [무엇] '../' 등으로 웹 폴더 밖 파일을 읽으려는 시도. 200 = 서버가 내용을 돌려줬다는 뜻.",
+            "        [집계] 전체 3건 · 성공(200) 1건 · 차단/없음(4xx) 2건 · 서로 다른 출발지 IP 2개",
+            "        [성공(200) 요청 — 즉시 확인 대상, 최대 10건]",
+            "        1.1.1.1 - - [10/Nov/2026:10:00:00 +0900] \"GET /cgi-bin/.%2e/etc/passwd HTTP/1.1\" 200 1500",
+            "[주의] 명령실행/웹쉘 의심 요청 2건 (성공 응답 없음)",
+            "        [집계] 전체 2건 · 4xx 2건 · 서로 다른 출발지 IP 1개",
+            "        [탐지된 키워드] cmd=×1  /bin/sh×1",
+            "        4.4.4.4 - - [10/Nov/2026:10:04:00 +0900] \"GET /x.php?exec=/bin/sh HTTP/1.1\" 404 20",
+            "") + "\n";
+        Report r = ReportParser.parse("apache_precheck_web01_20261214_090000.txt", body);
+        assertEquals(Product.APACHE, r.product);
+
+        Report.Finding trav = r.findings.stream()
+            .filter(f -> "4".equals(f.section) && f.text.startsWith("경로 탐색 시도 중 200"))
+            .findFirst().orElseThrow();
+        assertEquals("risk", trav.level);
+        assertTrue(trav.details.stream().anyMatch(d -> d.startsWith("[집계]")), "집계 상세줄");
+        assertTrue(trav.details.stream().anyMatch(d -> d.contains("/etc/passwd")), "샘플 요청줄");
+
+        Report.Finding shell = r.findings.stream()
+            .filter(f -> "4".equals(f.section) && f.text.startsWith("명령실행/웹쉘"))
+            .findFirst().orElseThrow();
+        assertEquals("warn", shell.level);
+        assertTrue(shell.details.stream().anyMatch(d -> d.startsWith("[탐지된 키워드]")), "키워드 상세줄");
+        assertTrue(shell.details.stream().anyMatch(d -> d.contains("/bin/sh")), "샘플 요청줄");
+    }
 }

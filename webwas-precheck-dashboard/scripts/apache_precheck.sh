@@ -977,9 +977,51 @@ else
     eval find "\"$d\"" -type f "$EXT" -print0 2>/dev/null | \
       xargs -0 -r grep -lE 'eval\s*\(\s*(base64_decode|gzinflate|str_rot13|gzuncompress)|assert\s*\(\s*\$_(POST|GET|REQUEST)|(shell_exec|passthru|proc_open|popen)\s*\(|system\s*\(\s*\$_|Runtime\.getRuntime\(\)\.exec|new\s+ProcessBuilder|WScript\.Shell' 2>/dev/null >> "$WORK/ws.txt"
   done < "$DOCROOTS"
+  sort -u "$WORK/ws.txt" -o "$WORK/ws.txt" 2>/dev/null
   if [ -s "$WORK/ws.txt" ]; then
-    risk "웹쉘 의심 코드 패턴 포함 파일 $(wc -l < "$WORK/ws.txt")개 (오탐 가능, 내용 확인 필수)"
-    head -n 20 "$WORK/ws.txt" | show
+    WS_N=$(wc -l < "$WORK/ws.txt")
+    risk "웹쉘 의심 코드 패턴 포함 파일 ${WS_N}개 (오탐 가능, 내용 확인 필수)"
+    detail "[무엇] 아래 파일 안에 웹쉘이 흔히 쓰는 코드 패턴(난독화 실행·OS 명령 실행 함수 등)이 들어 있습니다."
+    detail "[주의] 정상 프레임워크/라이브러리 코드도 걸릴 수 있으므로, 표시된 '패턴'과 '줄 내용'을 직접 보고 판단하세요."
+    detail "[보는 법] · 패턴: 어떤 종류의 의심 코드인가  /  줄 N: 실제로 걸린 내용(최대 200자로 잘림, 패턴당 최대 3줄)"
+    # 분류 라벨::=탐지 정규식  (전체는 위 -lE 패턴과 동일, 여기서는 종류별로 나눠 어느 줄인지 표시)
+    WS_PATS=(
+      'PHP 난독화 실행(eval + base64_decode/gzinflate/str_rot13/gzuncompress)::=eval\s*\(\s*(base64_decode|gzinflate|str_rot13|gzuncompress)'
+      'PHP assert()에 사용자입력 실행(assert($_GET/$_POST/$_REQUEST))::=assert\s*\(\s*\$_(POST|GET|REQUEST)'
+      'OS 명령 실행 함수(shell_exec/passthru/proc_open/popen)::=(shell_exec|passthru|proc_open|popen)\s*\('
+      'PHP system()에 사용자입력 실행(system($_...))::=system\s*\(\s*\$_'
+      'Java 런타임 명령 실행(Runtime.getRuntime().exec)::=Runtime\.getRuntime\(\)\.exec'
+      'Java ProcessBuilder 명령 실행(new ProcessBuilder)::=new\s+ProcessBuilder'
+      'Windows 스크립트 쉘(WScript.Shell)::=WScript\.Shell'
+    )
+    i=0
+    while IFS= read -r f; do
+      i=$((i+1))
+      if [ "$i" -gt 15 ]; then
+        detail ""
+        detail "… 외 $((WS_N-15))개 파일 생략 — 서버에서 직접 확인하세요."
+        break
+      fi
+      META=$(ls -l --time-style=+%F_%T "$f" 2>/dev/null | awk '{print "권한="$1, "소유="$3":"$4, "크기="$5"B", "변경="$6}')
+      detail ""
+      detail "[파일 $i/$WS_N] $f"
+      [ -n "$META" ] && detail "    $META"
+      any=0
+      for e in "${WS_PATS[@]}"; do
+        lbl="${e%%::=*}"; pat="${e#*::=}"
+        CNT=$(grep -cEI "$pat" "$f" 2>/dev/null); CNT=${CNT:-0}
+        [ "$CNT" -eq 0 ] && continue
+        any=1
+        detail "  · 패턴: $lbl  — ${CNT}줄"
+        grep -nEI "$pat" "$f" 2>/dev/null | head -n 3 | while IFS= read -r ln; do
+          safe=$(printf '%s' "$ln" | LC_ALL=C tr -d '\000-\010\013\014\016-\037' | cut -c1-200)
+          detail "      줄 $safe"
+        done
+      done
+      [ "$any" -eq 0 ] && detail "  · (텍스트 재확인에서는 걸리지 않음 — 바이너리이거나 다른 방식으로 탐지됨, 파일 직접 확인 필요)"
+    done < "$WORK/ws.txt"
+    detail ""
+    detail "[직접 확인 명령 예] grep -nEI 'eval\\s*\\(\\s*(base64_decode|gzinflate)|(shell_exec|passthru|proc_open|popen)\\s*\\(' <파일경로>"
   else
     ok "웹쉘 의심 코드 패턴 파일 없음 (패턴 우회형 웹쉘은 탐지 못함 → KISA 휘슬 병행 권장)"
   fi

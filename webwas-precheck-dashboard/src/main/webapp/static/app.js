@@ -2174,7 +2174,7 @@
         : svg('rect', { class: 'bar', x, y: base - 1, width: bw, height: 1, opacity: '0.4' });
       els.push(hit, bar);
       tip(hit, () => [`${d.slice(5).replace('-', '/')} 점검 ${cnt[i]}건`, ...(comp[i] ? [{ level: 'compromise', label: '침해 의심', text: `${comp[i]}건` }] : [])]);
-      if (i % 3 === 1 || i === days.length - 1) els.push(svg('text', { class: 'axis-label', x: L + slot * i + slot / 2, y: Ht - 6, 'text-anchor': 'middle' }, d.slice(5).replace('-', '/')));
+      if (i % 3 === 1 || i === days.length - 1) els.push(svg('text', { class: 'axis-label', x: i === days.length - 1 ? Wd : L + slot * i + slot / 2, y: Ht - 6, 'text-anchor': i === days.length - 1 ? 'end' : 'middle' }, d.slice(5).replace('-', '/')));
       if (i === maxIdx && cnt[i]) els.push(svg('text', { class: 'axis-label axis-strong', x: x + bw / 2, y: top - 4, 'text-anchor': 'middle' }, String(cnt[i])));
     });
     $('#trend-bars').replaceChildren(svg('svg', { viewBox: `0 0 ${Wd} ${Ht}`, role: 'img', 'aria-label': `최근 14일 점검 ${cnt.reduce((a, b) => a + b, 0)}건` }, els));
@@ -2250,7 +2250,7 @@
       const hit = svg('rect', { x: x(i) - 10, y: Tp, width: 20, height: Ht - Tp - B, fill: 'transparent' });
       tip(hit, () => [`${days[i].slice(5).replace('-', '/')} 침해 의심 리포트 ${t}건`]);
       els.push(hit);
-      if (i % 4 === 1 || i === days.length - 1) els.push(svg('text', { class: 'axis-label', x: x(i), y: Ht - 5, 'text-anchor': 'middle' }, days[i].slice(5).replace('-', '/')));
+      if (i % 4 === 1 || i === days.length - 1) els.push(svg('text', { class: 'axis-label', x: i === days.length - 1 ? Wd : x(i), y: Ht - 5, 'text-anchor': i === days.length - 1 ? 'end' : 'middle' }, days[i].slice(5).replace('-', '/')));
     });
     els.push(svg('text', { class: 'axis-label', x: L - 4, y: y(max) + 3, 'text-anchor': 'end' }, String(max)));
     $('#intrusion-area').replaceChildren(svg('svg', { viewBox: `0 0 ${Wd} ${Ht}`, role: 'img', 'aria-label': '최근 14일 침해 의심 리포트 추이' }, els));

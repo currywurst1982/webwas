@@ -612,22 +612,63 @@ else
   # 역직렬화 가젯 / 표현식 주입(JNDI) / 인보커 역직렬화 흔적
   GAD_PAT='InvokerTransformer|TemplatesImpl|ysoserial|ChainedTransformer|JdbcRowSetImpl|ReadOnlyAccessFilter|MarshalledInvocation'
   EXPR_PAT='\$\{jndi:|\$\{(lower|upper|env|sys|script|url|base64|date):|\$\{::-|%24%7bjndi'
-  HITS="$WORK/slog_hits.txt"
-  while IFS= read -r f; do logcat "$f"; done <<< "$SLOGS" \
-    | grep -hiE "$GAD_PAT|$EXPR_PAT|InvalidClassException" 2>/dev/null > "$HITS"
-  G_N=$(grep -ciE "$GAD_PAT|InvalidClassException" "$HITS" 2>/dev/null)
-  E_N=$(grep -ciE "$EXPR_PAT" "$HITS" 2>/dev/null)
+
+  # 로그를 한 번만 읽어(크기 상한 적용) 하나의 스트림으로 만들어 두고 여러 번 분석 (원본 재읽기 방지)
+  ALLLOG="$WORK/alllog.txt"
+  while IFS= read -r f; do logcat "$f"; done <<< "$SLOGS" > "$ALLLOG"
+  EXCL='VM Arguments|Command line argument|-Djdk\.serial'
+
+  # 흔적이 난 '로그 레코드 전체'(여러 줄 스택트레이스 포함)를 보여주는 헬퍼.
+  #   - 복잡한 정규식 매칭은 grep 이 처리(이식성 안전), awk 는 매칭 줄이 속한 레코드(시작~다음 레코드 직전)를 출력.
+  #   - 레코드 시작 = 'HH:MM:SS,mmm' / 'YYYY-MM-DD' / 'DD-Mon-YYYY' 로 시작하는 줄.
+  tracegrep() { # $1=ERE 패턴, $2=최대 레코드 수(기본 3)
+    grep -niE "$1" "$ALLLOG" 2>/dev/null | grep -vE "$EXCL" | cut -d: -f1 > "$WORK/_anchors.txt"
+    [ -s "$WORK/_anchors.txt" ] || return 0
+    awk -v anchors="$WORK/_anchors.txt" -v maxblk="${2:-3}" -v maxln=25 '
+      function isrec(l){ return l ~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9],/ || l ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ || l ~ /^[0-9][0-9]-[A-Za-z][A-Za-z][A-Za-z]-[0-9][0-9][0-9][0-9]/ }
+      function endrec(){
+        if(curhit && !(start in seen)){ seen[start]=1
+          if(blk<maxblk){ blk++; m=(rn<maxln?rn:maxln); for(k=1;k<=m;k++) print rbuf[k]
+            if(rn>maxln) print "   …("(rn-maxln)" 줄 더 — 원문 로그 참조)"; print "   ────────" }
+          else more++ }
+        rn=0; curhit=0
+      }
+      BEGIN{ while((getline x<anchors)>0) A[x+0]=1; start=1 }
+      { if(isrec($0)){ endrec(); start=NR } rn++; if(rn<=maxln) rbuf[rn]=$0; if((NR+0) in A) curhit=1 }
+      END{ endrec(); if(more>0) print "   (그 외 "more"개 레코드 더 — 원문 로그 참조)" }
+    ' "$ALLLOG"
+  }
+
+  # (1) 역직렬화 공격 가젯 / 인보커 역직렬화(InvalidClassException 포함) → 위험
+  G_N=$(grep -hiE "$GAD_PAT|InvalidClassException" "$ALLLOG" 2>/dev/null | grep -vcE "$EXCL")
   if [ "${G_N:-0}" -gt 0 ]; then
     risk "server.log 에 역직렬화 공격 가젯/인보커 역직렬화 흔적 ${G_N}건 → 침해 의심(CVE-2017-12149 계열 포함). 즉시 상세 분석 필요"
-    grep -iE "$GAD_PAT|InvalidClassException" "$HITS" | head -n 5 | show
+    detail "[무엇] 자바 역직렬화 가젯(InvokerTransformer 등)·JBoss 인보커 역직렬화(ReadOnlyAccessFilter/MarshalledInvocation) 흔적. 성공 시 원격코드실행(RCE)."
+    _kw=$(grep -hoiE "$GAD_PAT|InvalidClassException" "$ALLLOG" 2>/dev/null | tr 'A-Z' 'a-z' | sort | uniq -c | sort -rn | head -n 8 | awk '{c=$1;$1="";sub(/^ /,"");printf "%s×%s  ",$0,c}')
+    [ -n "$_kw" ] && detail "[탐지 유형] $_kw"
+    detail "[트레이스 — 최대 3건·각 25줄, 'Caused by'·'at ...' 로 호출 경로 확인]"
+    tracegrep "$GAD_PAT|InvalidClassException" 3 | show
   else
     ok "server.log 에 역직렬화 공격 가젯 흔적 없음"
   fi
+
+  # (2) 표현식 주입(JNDI/Log4Shell 등) → 위험
+  E_N=$(grep -hiE "$EXPR_PAT" "$ALLLOG" 2>/dev/null | grep -vcE "$EXCL")
   if [ "${E_N:-0}" -gt 0 ]; then
     risk "server.log 에 표현식 주입(JNDI 등) 흔적 ${E_N}건 → 침해 의심. 즉시 상세 분석 필요"
-    grep -iE "$EXPR_PAT" "$HITS" | head -n 5 | show
+    detail "[무엇] \${jndi:...} 같은 표현식 주입(Log4Shell 계열). 성공 시 원격코드실행(RCE)."
+    detail "[트레이스 — 최대 3건·각 25줄]"
+    tracegrep "$EXPR_PAT" 3 | show
   else
     ok "server.log 에 표현식 주입(JNDI 등) 흔적 없음"
+  fi
+
+  # (3) 기타 심각 오류(ERROR/FATAL/SEVERE·예외) 요약 → 침해 무관도 많지만, 급증·낯선 예외는 조사 가치
+  ERR_N=$(grep -ciE '(^|[[:space:]])(ERROR|FATAL|SEVERE)([[:space:]]|:)' "$ALLLOG" 2>/dev/null)
+  if [ "${ERR_N:-0}" -gt 0 ]; then
+    info "기타 심각 오류(ERROR/FATAL/SEVERE) ${ERR_N}건 — 예외 유형 분포(상위 10)"
+    grep -hoE '([a-zA-Z_][a-zA-Z0-9_]*\.)+[A-Z][A-Za-z0-9_]*(Exception|Error)' "$ALLLOG" 2>/dev/null | sort | uniq -c | sort -rn | head -n 10 | show
+    detail "→ 낯선 예외가 급증하면 공격·오작동 신호일 수 있습니다. 필요한 예외의 전체 트레이스는 원문 로그에서 확인하세요."
   fi
 fi
 

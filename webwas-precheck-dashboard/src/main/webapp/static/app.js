@@ -35,7 +35,7 @@
     '4': '[4] 침해 흔적'
   };
 
-  const PRODUCTS = { apache: 'Apache', wildfly: 'WildFly', tomcat: 'Tomcat', nginx: 'Nginx' };
+  const PRODUCTS = { apache: 'Apache', wildfly: 'WildFly', tomcat: 'Tomcat', nginx: 'Nginx', jboss6: 'JBoss AS 6' };
   /** CVE 를 "버전 + 필요 모듈(기능)"으로 판정하고 changelog 로 백포트를 추정하는 제품 (Product.moduleStyle 과 같음) */
   const MODSTYLE = p => p === 'apache' || p === 'nginx';
   const COND_LABEL = p => p === 'nginx' ? '필요 기능' : '필요 모듈';
@@ -2276,7 +2276,7 @@
     };
     el.replaceChildren(
       tile('agent', `${online}/${n}`, '온라인', online / n, online < n, '최근 3분 안에 접속한 에이전트'),
-      tile('code', known.length ? `${same}/${known.length}` : '-', '스크립트 최신', known.length ? same / known.length : 0, same < known.length, `점검 스크립트 4개(apache/wildfly/tomcat/nginx)가 대시보드와 같고 에이전트 본체도 ${state.agents.expectedAgentVersion || '최신'} 이상인 에이전트 (아니면 재설치)`),
+      tile('code', known.length ? `${same}/${known.length}` : '-', '스크립트 최신', known.length ? same / known.length : 0, same < known.length, `점검 스크립트(apache/wildfly/tomcat/nginx/jboss6)가 대시보드와 같고 에이전트 본체도 ${state.agents.expectedAgentVersion || '최신'} 이상인 에이전트 (아니면 재설치)`),
       tile('clock', `${recent}/${n}`, '24시간 내 점검', recent / n, false, '최근 24시간 안에 리포트를 보낸 에이전트'));
   }
 

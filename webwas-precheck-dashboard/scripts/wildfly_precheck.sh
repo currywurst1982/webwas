@@ -1360,40 +1360,80 @@ else
   GAD_PAT='InvokerTransformer|TemplatesImpl|ysoserial|ChainedTransformer|JdbcRowSetImpl'
   EXPR_PAT='\$\{jndi:|\$\{(lower|upper|env|sys|script|url|base64|date):|\$\{::-|%24%7bjndi'
   # SQL 인젝션 탐침 흔적. PostgreSQL·Oracle 를 촘촘히 + 일반(MySQL·JDBC) 소수.
-  #  PostgreSQL: PSQLException, 구문/따옴표/연산자/형변환 오류
-  #  Oracle: ORA 코드(구문·따옴표·UNION 컬럼수·형변환 등) + 대표 메시지
   SQLI_PAT='SQLSyntaxError|org\.postgresql\.util\.PSQLException|syntax error at or near|unterminated quoted string|unterminated quoted identifier|operator does not exist|invalid input syntax for|You have an error in your SQL syntax|unclosed quotation mark|quoted string not properly terminated|SQL command not properly ended|FROM keyword not found|missing right parenthesis|invalid relational operator|invalid identifier|invalid number|missing expression|missing comma|ORA-0(0900|0904|0907|0911|0917|0920|0923|0933|0936|1722|1740|1756|1789)|ORA-06550'
-  # 로그를 한 번만 읽어(크기 상한 적용) 흔적 후보 줄만 뽑아 두고, 그 줄을 범주별로 분류 (여러 번 재읽기 방지)
-  HITS="$WORK/slog_hits.txt"
-  while IFS= read -r f; do logcat "$f"; done <<< "$SLOGS" \
-    | grep -hiE "$GAD_PAT|$EXPR_PAT|InvalidClassException|$SQLI_PAT|WFLYSRV0010|WFLYSRV0016" 2>/dev/null \
-    | grep -vE 'serialFilter|VM Arguments|-Djdk\.serial' > "$HITS"
+
+  # 로그를 한 번만 읽어(크기 상한 적용) 하나의 스트림으로 만들어 두고 여러 번 분석 (원본 재읽기 방지)
+  ALLLOG="$WORK/alllog.txt"
+  while IFS= read -r f; do logcat "$f"; done <<< "$SLOGS" > "$ALLLOG"
+  EXCL='serialFilter|VM Arguments|-Djdk\.serial'
+
+  # 흔적이 난 '로그 레코드 전체'(여러 줄 스택트레이스 포함)를 보여주는 헬퍼.
+  #   - 복잡한 정규식 매칭은 grep 이 처리(이식성 안전), awk 는 매칭 줄이 속한 레코드(시작~다음 레코드 직전)를 출력.
+  #   - 레코드 시작 = 'HH:MM:SS,mmm' 또는 'YYYY-MM-DD' 로 시작하는 줄. 메모리는 레코드당 최대 maxln 줄만 보관.
+  tracegrep() { # $1=ERE 패턴, $2=최대 레코드 수(기본 3)
+    grep -niE "$1" "$ALLLOG" 2>/dev/null | grep -vE "$EXCL" | cut -d: -f1 > "$WORK/_anchors.txt"
+    [ -s "$WORK/_anchors.txt" ] || return 0
+    awk -v anchors="$WORK/_anchors.txt" -v maxblk="${2:-3}" -v maxln=25 '
+      function isrec(l){ return l ~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9],/ || l ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ || l ~ /^[0-9][0-9]-[A-Za-z][A-Za-z][A-Za-z]-[0-9][0-9][0-9][0-9]/ }
+      function endrec(){
+        if(curhit && !(start in seen)){ seen[start]=1
+          if(blk<maxblk){ blk++; m=(rn<maxln?rn:maxln); for(k=1;k<=m;k++) print rbuf[k]
+            if(rn>maxln) print "   …("(rn-maxln)" 줄 더 — 원문 로그 참조)"; print "   ────────" }
+          else more++ }
+        rn=0; curhit=0
+      }
+      BEGIN{ while((getline x<anchors)>0) A[x+0]=1; start=1 }
+      { if(isrec($0)){ endrec(); start=NR } rn++; if(rn<=maxln) rbuf[rn]=$0; if((NR+0) in A) curhit=1 }
+      END{ endrec(); if(more>0) print "   (그 외 "more"개 레코드 더 — 원문 로그 참조)" }
+    ' "$ALLLOG"
+  }
 
   # (1) 역직렬화 가젯 + 표현식 주입(JNDI/Log4Shell·Text4Shell 등) → 위험
-  GAD="$(grep -hiE "$GAD_PAT|$EXPR_PAT" "$HITS" 2>/dev/null | head -n 5)"
-  if [ -n "$GAD" ]; then
-    risk "server.log 에 역직렬화 공격 도구·표현식 주입(JNDI/Log4Shell·Text4Shell 등) 흔적 → 침해 시도/성공 여부 상세 분석 필요"
-    printf '%s\n' "$GAD" | cut -c1-200 | show
+  G_N=$(grep -hiE "$GAD_PAT|$EXPR_PAT" "$ALLLOG" 2>/dev/null | grep -vcE "$EXCL")
+  if [ "${G_N:-0}" -gt 0 ]; then
+    risk "server.log 에 역직렬화 공격 도구·표현식 주입(JNDI/Log4Shell·Text4Shell 등) 흔적 ${G_N}건 → 침해 시도/성공 여부 상세 분석 필요"
+    detail "[무엇] 자바 역직렬화 가젯(InvokerTransformer 등)이나 \${jndi:...} 류 표현식 주입 흔적. 성공 시 원격코드실행(RCE)."
+    _kw=$(grep -hoiE "$GAD_PAT|jndi:|lower:|upper:|env:|script:|base64:" "$ALLLOG" 2>/dev/null | tr 'A-Z' 'a-z' | sort | uniq -c | sort -rn | head -n 8 | awk '{printf "%s×%s  ", $2, $1}')
+    [ -n "$_kw" ] && detail "[탐지 유형] $_kw"
+    detail "[트레이스 — 최대 3건·각 25줄, 'Caused by'·'at ...' 로 호출 경로 확인]"
+    tracegrep "$GAD_PAT|$EXPR_PAT" 3 | show
   else
     ok "server.log 에 역직렬화 공격·표현식 주입(JNDI 등) 흔적 없음"
   fi
 
-  # (2) InvalidClassException → 역직렬화 거부(공격을 필터가 막은 흔적일 수 있음). 정상 사유도 있어 주의
-  ICE="$(grep -hE 'InvalidClassException' "$HITS" 2>/dev/null | head -n 5)"
-  if [ -n "$ICE" ]; then
-    warn "server.log 에 InvalidClassException — 역직렬화가 거부됨(공격을 필터가 차단한 흔적일 수 있음). 단 serialVersionUID 불일치 등 정상 사유로도 발생하니 내용·빈도 확인"
-    printf '%s\n' "$ICE" | cut -c1-200 | show
+  # (2) InvalidClassException → 역직렬화 거부(공격 차단 흔적일 수 있음). 정상 사유도 있어 주의
+  ICE_N=$(grep -cE 'InvalidClassException' "$ALLLOG" 2>/dev/null)
+  if [ "${ICE_N:-0}" -gt 0 ]; then
+    warn "server.log 에 InvalidClassException ${ICE_N}건 — 역직렬화가 거부됨(공격을 필터가 차단한 흔적일 수 있음). 단 serialVersionUID 불일치 등 정상 사유로도 발생하니 내용·빈도 확인"
+    detail "[거부된 클래스 상위]"
+    grep -hoE 'InvalidClassException[^,;]*' "$ALLLOG" 2>/dev/null | sed 's/InvalidClassException[: ]*//' | sort | uniq -c | sort -rn | head -n 8 | show
+    detail "[트레이스 — 최대 2건]"
+    tracegrep 'InvalidClassException' 2 | show
   fi
 
-  # (3) SQL 구문 에러(PostgreSQL·Oracle 등) → SQL 인젝션 탐침 흔적일 수 있음. 정상 쿼리 버그로도 나와 주의(오탐 가능)
-  SQLI="$(grep -hiE "$SQLI_PAT" "$HITS" 2>/dev/null | head -n 5)"
-  if [ -n "$SQLI" ]; then
-    warn "server.log 에 SQL 구문 에러(PostgreSQL·Oracle 등) — SQL 인젝션 탐침 가능성(단, 애플리케이션의 정상 쿼리 버그로도 발생). 특정 IP·파라미터에 몰리거나 급증하면 인젝션 의심 → 해당 쿼리·파라미터 확인"
-    printf '%s\n' "$SQLI" | cut -c1-200 | show
+  # (3) SQL 구문 에러 → SQL 인젝션 탐침 가능성 (정상 쿼리 버그로도 발생, 오탐 주의)
+  SQLI_N=$(grep -ciE "$SQLI_PAT" "$ALLLOG" 2>/dev/null)
+  if [ "${SQLI_N:-0}" -gt 0 ]; then
+    warn "server.log 에 SQL 구문 에러 ${SQLI_N}건 — SQL 인젝션 탐침 가능성(단, 애플리케이션의 정상 쿼리 버그로도 발생). 특정 IP·파라미터에 몰리거나 급증하면 인젝션 의심"
+    detail "[무엇] DB 가 돌려준 구문 오류. 공격자가 따옴표(')·UNION·주석(--) 등을 끼워 쿼리를 깨뜨리는 SQL 인젝션 탐침에서 자주 남음."
+    _sig=$(grep -hoiE "ORA-[0-9]+|PSQLException|SQLSyntaxError|syntax error|unterminated quoted (string|identifier)|operator does not exist|invalid (identifier|number)|unclosed quotation|SQL command not properly ended|FROM keyword not found|missing right parenthesis" "$ALLLOG" 2>/dev/null | tr 'A-Z' 'a-z' | sort | uniq -c | sort -rn | head -n 8 | awk '{c=$1;$1="";sub(/^ /,"");printf "%s×%s  ",$0,c}')
+    [ -n "$_sig" ] && detail "[에러 유형 분포] $_sig"
+    detail "[트레이스(연관 쿼리·호출 경로 포함) — 최대 3건·각 25줄]"
+    tracegrep "$SQLI_PAT" 3 | show
+    detail "→ 각 트레이스의 'Caused by'·'at ...DAO/Repository/Mapper/Servlet' 줄로 어느 기능·쿼리에서 났는지 확인하세요."
+    detail "→ 접근 로그(-l)가 있으면 같은 시각대 요청의 파라미터에 '(작은따옴표)·union·select·-- 가 있는지 대조하세요(연관 확인)."
+  fi
+
+  # (4) 기타 심각 오류(ERROR/FATAL/SEVERE·예외) 요약 → 침해 무관도 많지만, 급증·낯선 예외는 조사 가치
+  ERR_N=$(grep -ciE '(^|[[:space:]])(ERROR|FATAL|SEVERE)([[:space:]]|:)' "$ALLLOG" 2>/dev/null)
+  if [ "${ERR_N:-0}" -gt 0 ]; then
+    info "기타 심각 오류(ERROR/FATAL/SEVERE) ${ERR_N}건 — 예외 유형 분포(상위 10, 역직렬화·SQL 외 포함)"
+    grep -hoE '([a-zA-Z_][a-zA-Z0-9_]*\.)+[A-Z][A-Za-z0-9_]*(Exception|Error)' "$ALLLOG" 2>/dev/null | sort | uniq -c | sort -rn | head -n 10 | show
+    detail "→ 낯선 예외가 급증하면 공격·오작동 신호일 수 있습니다. 필요한 예외의 전체 트레이스는 원문 로그에서 확인하세요."
   fi
 
   # (정보) 최근 배포 기록 (배포 이력과 대조용)
-  DEP="$(grep -hE 'WFLYSRV0010: (Deployed|배포)|WFLYSRV0016: Replaced deployment' "$HITS" 2>/dev/null | tail -n 10)"
+  DEP="$(grep -hE 'WFLYSRV0010: (Deployed|배포)|WFLYSRV0016: Replaced deployment' "$ALLLOG" 2>/dev/null | tail -n 10)"
   [ -n "$DEP" ] && { info "최근 배포 기록 (server.log, 최근 10건) → 배포 이력과 대조"; printf '%s\n' "$DEP" | cut -c1-200 | show; }
 fi
 

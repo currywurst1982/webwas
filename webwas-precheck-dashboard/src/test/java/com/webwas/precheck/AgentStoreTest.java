@@ -274,6 +274,23 @@ class AgentStoreTest {
         assertTrue(Files.exists(reports.resolve("agent-web01__wildfly_precheck_web01_20261017_000000.txt")));
     }
 
+    /** 업로드 문지기(AGENT_REPORT)가 모든 제품 + jboss6 인스턴스 태그 파일명을 받아들여야 함.
+     *  (jboss6 가 빠져 있어 27개 인스턴스 리포트가 400 으로 거부되던 회귀 방지) */
+    @Test
+    void agentReportAcceptsEveryProductIncludingInstanceTags() throws Exception {
+        Path reports = Files.createDirectories(dir.resolve("reports2"));
+        ReportStore store = new ReportStore(reports);
+        for (Product p : Product.values()) {
+            byte[] body = (p.label + " 패치 전 보안 사전 점검  |  호스트: was07  |  일시: 2026-12-14 09:00:00\n")
+                    .getBytes(StandardCharsets.UTF_8);
+            // 기본 파일명
+            store.saveAgentReport("web01", p.id + "_precheck_was07_20261214_090000.txt", body);
+            // pid 태그 + 인스턴스 태그 (jboss6 다중 인스턴스에서 실제로 생성되는 모양)
+            store.saveAgentReport("web01", p.id + "_precheck_was07_20261214_090000_pid1234_Srnd_proj23.txt", body);
+            store.saveAgentReport("web01", p.id + "_precheck_was07_20261214_090000_home_jboss_6_0_0_M1_Srnd_proj23.txt", body);
+        }
+    }
+
     /** 한 서버의 WildFly 여러 개(26·41)를 한 번에 점검하면 낮은 버전 기준 → 최신 버전 제외 규칙에 걸리지 않아야 함 */
     @Test
     void multiInstanceRunKeepsLowestVersion(@TempDir Path dir) throws Exception {

@@ -163,7 +163,17 @@ public class ReportStore {
 
     /** 에이전트 1대가 보관하는 최근 리포트 수 (이보다 오래된 것은 자동 삭제) */
     public static final int KEEP_PER_AGENT = 30;
-    private static final Pattern AGENT_REPORT = Pattern.compile("^(apache|wildfly|tomcat|nginx)_precheck_[A-Za-z0-9._-]{1,150}\\.txt$");
+    // 업로드 허용 파일명. 제품 목록(Product)에서 자동 생성 → 제품을 추가해도 여기서 빠뜨리지 않음.
+    private static final Pattern AGENT_REPORT = buildAgentReportPattern();
+
+    private static Pattern buildAgentReportPattern() {
+        StringBuilder ids = new StringBuilder();
+        for (Product p : Product.values()) {
+            if (ids.length() > 0) ids.append('|');
+            ids.append(Pattern.quote(p.id));
+        }
+        return Pattern.compile("^(" + ids + ")_precheck_[A-Za-z0-9._-]{1,150}\\.txt$");
+    }
 
     /**
      * 에이전트가 보낸 리포트 저장. 파일명은 agent-<에이전트>__<원래 파일명> 이 되어
@@ -172,7 +182,7 @@ public class ReportStore {
     public synchronized String saveAgentReport(String agent, String originalName, byte[] bytes) throws IOException {
         if (!AgentStore.validName(agent)) throw new IllegalArgumentException("잘못된 에이전트 이름");
         if (originalName == null || !AGENT_REPORT.matcher(originalName).matches()) {
-            throw new IllegalArgumentException("리포트 파일명은 {apache|wildfly|tomcat|nginx}_precheck_*.txt 형식이어야 합니다.");
+            throw new IllegalArgumentException("리포트 파일명은 <제품>_precheck_*.txt 형식이어야 합니다. (허용: " + AGENT_REPORT.pattern() + ")");
         }
         String saved = save("agent-" + agent + "__" + originalName, bytes);
         prune("agent-" + agent + "__", KEEP_PER_AGENT);

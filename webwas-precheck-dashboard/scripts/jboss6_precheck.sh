@@ -32,6 +32,9 @@
 #    -d : "최근 변경 파일" 점검 기간(일). 기본 30
 #    -l : 접근 로그 경로 직접 지정 (와일드카드 가능, 작은따옴표로 감쌀 것. 예: 앞단 Apache 로그)
 #    -s : 서버 로그(server.log) 경로 추가 지정 (자동 탐색에 더해서 읽음)
+#         ※ -l/-s/-W 경로 안의 %P 는 "현재 점검 중인 인스턴스 이름"으로 치환됨.
+#            비표준 로그 레이아웃에서 인스턴스마다 자기 로그만 보게 할 때 유용.
+#            예: -s '/opt/jboss-6.0.0.M1/domains/%P/logs/waslog/*.log'
 #    -W : 추가로 웹쉘 점검할 '실제 서비스되는' 웹 폴더(공백으로 여러 개, 작은따옴표로 감쌀 것)
 #    -m : 로그 1개당 최대 스캔 크기(MB). 0 = 무제한(기본)
 # =====================================================================
@@ -209,6 +212,12 @@ fi
 # 단일 인스턴스
 CONFIG_DIR="${TARGETS[0]:-$JBOSS_HOME/server/default}"
 PROFILE="$(basename "$CONFIG_DIR")"
+
+# 로그 경로의 %P 를 현재 인스턴스 이름으로 치환 (인스턴스별 커스텀 로그 레이아웃 지원).
+# 재실행(각 인스턴스)마다 자기 이름으로 바뀌므로, 인스턴스는 자기 로그만 스캔한다.
+LOG_PATHS="${LOG_PATHS//%P/$PROFILE}"
+SERVER_LOG_PATHS="${SERVER_LOG_PATHS//%P/$PROFILE}"
+WEBROOTS_ARG="${WEBROOTS_ARG//%P/$PROFILE}"
 
 # --- 리포트 파일 ----------------------------------------------------------
 TS="$(date +%Y%m%d_%H%M%S)"
@@ -595,6 +604,7 @@ done)"
 if [ -z "$SLOGS" ]; then
   warn "server.log 를 찾지 못했습니다. 로그 기반 공격 흔적 점검을 건너뜁니다. (찾아본 곳: $LOG_DIR 아래 3단계)"
   detail "→ 다른 곳에 있으면 -s 옵션(에이전트는 JBOSS6_SERVER_LOG_PATHS)으로 지정하세요. 예: -s '/applog/jboss/server.log*'"
+  detail "→ 인스턴스마다 경로가 다르면 %P(인스턴스 이름)를 쓰세요. 예: -s '$JBOSS_HOME/domains/%P/logs/waslog/*.log'"
 else
   info "점검 대상 server.log: $(printf '%s\n' "$SLOGS" | wc -l)개"
   printf '%s\n' "$SLOGS" | head -n 10 | show

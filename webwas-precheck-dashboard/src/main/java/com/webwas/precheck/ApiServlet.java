@@ -118,8 +118,16 @@ public class ApiServlet extends HttpServlet {
                 resp.getWriter().write(r.raw);
             } else if (p.length == 3 && p[2].equals("intrusion.pdf")) {
                 LOG.info("[webwas-precheck] 침해 흔적 PDF: " + r.id + " by " + Web.user(req));
-                sendPdf(resp, IntrusionPdf.single(r, Web.latest(getServletContext()), Web.user(req)),
-                        "intrusion_" + ascii(r.host) + "_" + ascii(r.checkedAt) + ".pdf");
+                try {
+                    sendPdf(resp, IntrusionPdf.single(r, Web.latest(getServletContext()), Web.user(req)),
+                            "intrusion_" + ascii(r.host) + "_" + ascii(r.checkedAt) + ".pdf");
+                } catch (RuntimeException | Error e) {
+                    LOG.log(java.util.logging.Level.SEVERE, "[webwas-precheck] 침해 흔적 PDF 생성 실패: " + r.id, e);
+                    if (!resp.isCommitted()) {
+                        resp.reset();
+                        Web.json(resp, 500, Map.of("error", "PDF 생성 중 서버 오류", "report", r.id, "detail", pdfErrorDetail(e)));
+                    }
+                }
             } else if (p.length == 2) {
                 Map<String, Object> d = r.toDetail(Web.latest(getServletContext()));
                 // 같은 서버의 바로 전 점검과 비교 (새로 생긴/해결된 항목, 미조치 CVE 변화) — 위에서 구한 all 재사용
@@ -650,6 +658,21 @@ public class ApiServlet extends HttpServlet {
             if ("compromise".equals(r.intrusionStatus())) out.add(r);
         }
         return out;
+    }
+
+    /** PDF 생성 실패 시 원인(예외 종류·메시지·관련 스택 프레임)을 사람이 읽을 문자열로. 화면/로그 진단용. */
+    private static String pdfErrorDetail(Throwable e) {
+        StringBuilder sb = new StringBuilder(e.toString());
+        for (StackTraceElement el : e.getStackTrace()) {
+            String cn = el.getClassName();
+            if (cn.startsWith("com.webwas.precheck") || cn.startsWith("org.apache.pdfbox") || cn.startsWith("org.apache.fontbox")) {
+                sb.append("\n  at ").append(el);
+            }
+        }
+        for (Throwable c = e.getCause(); c != null && c != c.getCause(); c = c.getCause()) {
+            sb.append("\n cause: ").append(c);
+        }
+        return sb.toString();
     }
 
     private static void sendPdf(HttpServletResponse resp, byte[] pdf, String fileName) throws IOException {
